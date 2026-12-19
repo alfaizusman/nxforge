@@ -1,5 +1,11 @@
 # NXNative iOS IPA Builder
 
+> *An unofficial community GitHub Actions wrapper around
+> [nxnative-nobc](https://github.com/mianmuhammadse/nxnative-nobc) by
+> Muhammad, a fork of [seedds/nxnative](https://github.com/seedds/nxnative).
+> All the porting magic is theirs; this repo just lets you build without
+> a Mac.*
+
 Build an unsigned iOS IPA from your own Nintendo Switch game dump using
 [NXNative](https://github.com/mianmuhammadse/nxnative-nobc) and GitHub Actions —
 no Mac required.
