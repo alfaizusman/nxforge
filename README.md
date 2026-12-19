@@ -41,9 +41,10 @@ any one game.
 - A dump of a game you own, in `.nsp` or `.nsz` format, plus an update
   `.nsp` if you want to apply one
 - Your own `prod.keys`, dumped from your own console
-- Somewhere to host the dump file(s) behind a private download link that
-  [`gdown`](https://github.com/wkentaro/gdown) can fetch (for example, a
-  Google Drive link)
+- Somewhere to host the dump file(s) behind a private download link.
+  Google Drive links and any direct download link both work, and the
+  file may be a plain `.nsp`/`.nsz` or a `.zip`, `.7z`, or `.rar` archive
+  containing it — archives are extracted automatically
 
 ## Setup
 
@@ -52,8 +53,9 @@ Actions** in your fork and add these repository secrets:
 
 | Secret       | What it contains                                                        |
 | ------------ | ----------------------------------------------------------------------- |
-| `BASE_URL`   | Private download link for your base game file (`.nsp` or `.nsz`)        |
-| `UPDATE_URL` | Private download link for the update `.nsp` (only if you use one)       |
+| `BASE_URL`   | Private download link for your base game file (`.nsp`/`.nsz`, or an archive containing it) |
+| `UPDATE_URL` | Optional. Private download link for the update (`.nsp`/`.nsz`, or an archive containing it) |
+| `DLC_URL` | Optional. Private download link(s) for DLC — one per line if you have several |
 | `GOFILE_TOKEN` | Optional. Your GoFile account token; without it, uploads use a guest account |
 | `PROD_KEYS`  | The full contents of your own `prod.keys` file                          |
 
@@ -71,8 +73,10 @@ fill in:
 | ------------- | --------------------------------------------------------------------------- |
 | `game_name`   | Name for the app and artifact (letters, numbers, spaces, and hyphens only)   |
 | `base_format` | Format of the file behind `BASE_URL`: `nsz` (default) or `nsp`              |
-If the `UPDATE_URL` secret is set, the update is downloaded and applied
-automatically; leave it unset for a base-only build.
+If the `UPDATE_URL` and/or `DLC_URL` secrets are set, those files are
+downloaded and included automatically; leave them unset for a base-only
+build. Each link may be a Google Drive link or any direct download link,
+and each file may be wrapped in a `.zip`, `.7z`, or `.rar` archive.
 
 When the run finishes, open the job summary on the run page and download
 `<game_name>.ipa` from the GoFile link there — much faster than a GitHub
@@ -144,9 +148,9 @@ any game files, of course.
 - **Workflow fails at startup ("No jobs were run")** — the workflow file
   itself was rejected. Check the YAML for tabs, invalid `runs-on` labels,
   or `needs:` entries pointing at jobs that don't exist.
-- **Download step fails** — make sure `BASE_URL` (and `UPDATE_URL`, if
-  used) is a link `gdown` can download without interactive sign-in, and
-  that `base_format` matches the actual file.
+- **Download step fails** — make sure each link can download without
+  interactive sign-in. Google Drive links and direct links both work;
+  archives (`.zip`/`.7z`/`.rar`) are extracted automatically.
 - **Decryption/decompression fails** — your `PROD_KEYS` secret must contain
   the complete, unmodified contents of your `prod.keys`.
 - **Build fails partway** — download the build-logs artifact and check the logs;
