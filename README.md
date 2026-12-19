@@ -192,6 +192,8 @@ any game files, of course.
 
 ## License and disclaimer
 
+Forks and improvements are welcome — a credit link back to NXForge is appreciated. 💕
+
 The workflow and documentation in this repository are available under the
 [MIT License](LICENSE). That license covers only this repository's own
 contents — it does not grant any rights to NXNative, Nintendo material, or
@@ -202,6 +204,4 @@ endorsed by Nintendo, Apple, NXNative's authors, or the creators or
 publishers of any game. Use it only with games and keys you have legally
 dumped from hardware and media you own, and respect the laws that apply
 where you live.
-
-Forks and improvements are welcome — a credit link back to NXForge is appreciated. 💕
 
