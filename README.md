@@ -1,4 +1,4 @@
-# NXNative iOS IPA Builder
+# NXForge
 
 > *An unofficial community GitHub Actions wrapper around
 > [nxnative-nobc](https://github.com/mianmuhammadse/nxnative-nobc) by
@@ -19,6 +19,30 @@ any one game.
 > You must supply a dump of a game you own, dumped from your own console,
 > along with your own keys. Requests for game files, download links, or keys
 > will be closed.
+
+## Features
+
+NXForge is my own builder layer on top of NXNative — the porting engine is
+theirs, everything around it is built here:
+
+- ☁️ **No Mac needed** — the whole build runs on GitHub Actions
+- 🎮 **Base + update + DLC** — all three supported, with multiple DLC
+  files at once (one link per line)
+- 🔗 **Any download link** — Google Drive links or any direct download
+  link, your choice
+- 📦 **Archive extraction built in** — `.zip`, `.7z`, and `.rar` files
+  (even nested archives) are extracted automatically; plain `.nsp`/`.nsz`
+  files work too
+- 🗜️ **NSZ decompression** handled for you before the build
+- 🚀 **Fast GoFile upload** — the finished IPA goes straight to GoFile
+  and the download link lands in your job summary, instead of the slow
+  GitHub artifact download
+- 🔐 **Private by design** — your dump links and `prod.keys` live only in
+  GitHub Secrets, never in the repo
+- 📱 **iPhone 15 / A16 support** via Muhammad's `nxnative-nobc` fork
+- 🧾 **Build logs kept** as a small artifact for debugging, without
+  slowing down your IPA download
+- ✅ **Tested by me** — A Short Hike and OMORI (with update) build and run
 
 ## How it works
 
