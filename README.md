@@ -29,8 +29,9 @@ any one game.
 3. The workflow clones NXNative, downloads your dump, decompresses/decrypts
    it if needed, and runs NXNative's `build_ipa.sh` to produce an unsigned
    IPA.
-4. The IPA, build log, and timing profile are uploaded as a workflow
-   artifact, kept for 7 days.
+4. The IPA is uploaded to GoFile and the download link is printed in the
+   job summary. Build logs are kept as a small workflow artifact for
+   7 days.
 
 ## Requirements
 
@@ -53,6 +54,7 @@ Actions** in your fork and add these repository secrets:
 | ------------ | ----------------------------------------------------------------------- |
 | `BASE_URL`   | Private download link for your base game file (`.nsp` or `.nsz`)        |
 | `UPDATE_URL` | Private download link for the update `.nsp` (only if you use one)       |
+| `GOFILE_TOKEN` | Optional. Your GoFile account token; without it, uploads use a guest account |
 | `PROD_KEYS`  | The full contents of your own `prod.keys` file                          |
 
 Secrets are never copied when a repository is forked, so every fork uses
@@ -69,11 +71,13 @@ fill in:
 | ------------- | --------------------------------------------------------------------------- |
 | `game_name`   | Name for the app and artifact (letters, numbers, spaces, and hyphens only)   |
 | `base_format` | Format of the file behind `BASE_URL`: `nsz` (default) or `nsp`              |
-| `has_update`  | Set to `true` to also download and apply the update from `UPDATE_URL`       |
+If the `UPDATE_URL` secret is set, the update is downloaded and applied
+automatically; leave it unset for a base-only build.
 
-When the run finishes, download the `<game_name>-unsigned-ipa` artifact from the
-run page. It contains the unsigned `<game_name>.ipa`, plus `build.log` and
-`profile.tsv` for debugging. Artifacts are deleted after 7 days.
+When the run finishes, open the job summary on the run page and download
+`<game_name>.ipa` from the GoFile link there — much faster than a GitHub
+artifact. Build logs are still saved as a small
+`<game_name>-build-logs` artifact for debugging, deleted after 7 days.
 
 The IPA is unsigned, so you will need to sign and install it yourself with
 your preferred sideloading method.
@@ -121,9 +125,11 @@ any game files, of course.
 
 ## ⚠️ Security notes
 
-- **Keep your builds private.** In a public repository, workflow logs and
-  artifacts may be visible to others, and the artifact contains an IPA built
-  from your game dump. Run your own builds in a private fork.
+- **Keep your builds private.** The GoFile link is printed in the job
+  summary, and anyone with that link can download the IPA built from your
+  game dump. In a public repository, workflow logs and summaries may be
+  visible to others. Run your own builds in a private fork and never share
+  the GoFile link publicly.
 - **Never share your `prod.keys`**, dump download links, or secrets with
   anyone, and never paste them into issues or pull requests.
 - **Don't run untrusted forks or branches with your secrets.** The workflow
@@ -143,7 +149,7 @@ any game files, of course.
   that `base_format` matches the actual file.
 - **Decryption/decompression fails** — your `PROD_KEYS` secret must contain
   the complete, unmodified contents of your `prod.keys`.
-- **Build fails partway** — download the artifact and check `build.log`;
+- **Build fails partway** — download the build-logs artifact and check the logs;
   the failure may be an NXNative compatibility issue with that game.
 
 ## Credits
