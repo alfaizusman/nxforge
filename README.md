@@ -18,7 +18,7 @@ any one game.
 
 1. You fork this repository and add your own dump download link(s) and keys
    as GitHub Secrets (see [Setup](#setup)).
-2. You run the **Build iOS IPA (generic, any game)** workflow manually from
+2. You run the **NXNative iOS Port (generic)** workflow manually from
    the Actions tab.
 3. The workflow clones NXNative, downloads your dump, decompresses/decrypts
    it if needed, and runs NXNative's `build_ipa.sh` to produce an unsigned
@@ -56,7 +56,7 @@ substitute for care.
 
 ## Running a build
 
-Go to **Actions → Build iOS IPA (generic, any game) → Run workflow** and
+Go to **Actions → NXNative iOS Port (generic) → Run workflow** and
 fill in:
 
 | Input         | Description                                                                 |
@@ -65,7 +65,7 @@ fill in:
 | `base_format` | Format of the file behind `BASE_URL`: `nsz` (default) or `nsp`              |
 | `has_update`  | Set to `true` to also download and apply the update from `UPDATE_URL`       |
 
-When the run finishes, download the `<game_name>-ios-ipa` artifact from the
+When the run finishes, download the `<game_name>-unsigned-ipa` artifact from the
 run page. It contains the unsigned `<game_name>.ipa`, plus `build.log` and
 `profile.tsv` for debugging. Artifacts are deleted after 7 days.
 
