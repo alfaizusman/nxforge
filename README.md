@@ -202,3 +202,6 @@ endorsed by Nintendo, Apple, NXNative's authors, or the creators or
 publishers of any game. Use it only with games and keys you have legally
 dumped from hardware and media you own, and respect the laws that apply
 where you live.
+
+Forks and improvements are welcome — a credit link back to NXForge is appreciated. 💕
+
