@@ -12,8 +12,8 @@ no Mac required.
 
 This repository contains a single GitHub Actions workflow that downloads a
 game dump you supply, builds it with NXNative, and uploads the resulting
-unsigned IPA as a workflow artifact. It works generically: it is not tied to
-any one game.
+unsigned IPA to GoFile for a fast download. It works generically: it is
+not tied to any one game.
 
 > **No game files are included in, or distributed by, this repository.**
 > You must supply a dump of a game you own, dumped from your own console,
@@ -48,7 +48,7 @@ theirs, everything around it is built here:
 
 1. You fork this repository and add your own dump download link(s) and keys
    as GitHub Secrets (see [Setup](#setup)).
-2. You run the **NXNative iOS Port (generic)** workflow manually from
+2. You run the **NXForge** workflow manually from
    the Actions tab.
 3. The workflow clones NXNative, downloads your dump, decompresses/decrypts
    it if needed, and runs NXNative's `build_ipa.sh` to produce an unsigned
@@ -90,7 +90,7 @@ substitute for care.
 
 ## Running a build
 
-Go to **Actions → NXNative iOS Port (generic) → Run workflow** and
+Go to **Actions → NXForge → Run workflow** and
 fill in:
 
 | Input         | Description                                                                 |
