@@ -1,0 +1,31 @@
+# Game dumps and built packages — never commit these
+*.nsp
+*.nsz
+*.xci
+*.ipa
+
+# Keys and secrets — never commit these
+prod.keys
+*.keys
+*.key
+.env
+.env.*
+
+# Build output and diagnostics
+build.log
+profile.tsv
+work/
+game/
+nxnative-src/
+
+# Local environments and caches
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
