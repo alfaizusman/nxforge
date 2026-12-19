@@ -6,6 +6,9 @@
 #   PROD_KEYS    Full contents of your prod.keys, dumped from your own console
 # Optional repo secrets:
 #   UPDATE_URL   Link to the game's update file, if you have one
+#   DLC_URL       Link(s) to DLC file(s), one per line if several
+#                 Links may be Google Drive or any direct download link,
+#                 plain .nsp/.nsz or .zip/.7z/.rar archives.
 #   GOFILE_TOKEN  Optional GoFile account token. Without it, the IPA is
 #                 uploaded to a guest GoFile account and the download link
 #                 is printed in the job summary. Anyone with that link can
@@ -69,7 +72,7 @@ jobs:
           xcodebuild -version
           xcodebuild -downloadComponent MetalToolchain
           brew update
-          brew install python@3.12 xcodegen zstd glslang
+          brew install python@3.12 xcodegen zstd glslang p7zip
           echo "$(brew --prefix python@3.12)/bin" >> "$GITHUB_PATH"
 
       - name: Install Python dependencies
@@ -78,75 +81,151 @@ jobs:
           "$RUNNER_TEMP/nx-venv/bin/python" -m pip install --upgrade pip
           "$RUNNER_TEMP/nx-venv/bin/python" -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd gdown
 
-      - name: Download base, update and keys
+      - name: Download and prepare game files
         env:
           BASE_URL: ${{ secrets.BASE_URL }}
           UPDATE_URL: ${{ secrets.UPDATE_URL }}
+          DLC_URL: ${{ secrets.DLC_URL }}
           PROD_KEYS: ${{ secrets.PROD_KEYS }}
           BASE_FORMAT: ${{ inputs.base_format }}
         run: |
           set -euo pipefail
-          GAME_DIR="$RUNNER_TEMP/game"
-          mkdir -p "$GAME_DIR"
+          "$RUNNER_TEMP/nx-venv/bin/python" - <<'PY'
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          from pathlib import Path
+          from urllib.parse import unquote, urlparse
 
-          for name in BASE_URL PROD_KEYS; do
-            test -n "${!name}" || { echo "Missing required secret: $name"; exit 1; }
-          done
+          temp = Path(os.environ["RUNNER_TEMP"])
+          downloads = temp / "game_downloads"
+          out = temp / "game_nsp"
+          keys = temp / "prod.keys"
+          downloads.mkdir(parents=True, exist_ok=True)
+          out.mkdir(parents=True, exist_ok=True)
 
-          "$RUNNER_TEMP/nx-venv/bin/gdown" "$BASE_URL" -O "$GAME_DIR/base.$BASE_FORMAT"
+          if not os.environ.get("BASE_URL"):
+              raise SystemExit("Missing required secret: BASE_URL")
+          if not os.environ.get("PROD_KEYS"):
+              raise SystemExit("Missing required secret: PROD_KEYS")
+          keys.write_text(os.environ["PROD_KEYS"])
+          keys.chmod(0o600)
 
-          if [ -n "${UPDATE_URL:-}" ]; then
-            "$RUNNER_TEMP/nx-venv/bin/gdown" "$UPDATE_URL" -O "$GAME_DIR/update.nsp"
-          else
-            echo "No UPDATE_URL secret set, continuing with base only"
-          fi
+          ARCHIVE_MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"Rar!\x1a\x07", b"7z\xbc\xaf'\x1c")
+          ARCHIVE_EXTS = {".zip", ".rar", ".7z"}
+          PACKAGE_EXTS = {".nsp", ".nsz"}
 
-          printf '%s' "$PROD_KEYS" > "$RUNNER_TEMP/prod.keys"
-          chmod 600 "$RUNNER_TEMP/prod.keys"
-          ls -lh "$GAME_DIR"
-          test -s "$GAME_DIR/base.$BASE_FORMAT"
-          test -s "$RUNNER_TEMP/prod.keys"
+          def is_drive_link(url):
+              host = (urlparse(url).hostname or "").lower()
+              if host in ("drive.google.com", "docs.google.com"):
+                  return True
+              return bool(re.fullmatch(r"[-A-Za-z0-9_]{20,}", url.strip()))
 
-      - name: Verify base file and keys
-        env:
-          BASE_FORMAT: ${{ inputs.base_format }}
-        run: |
-          set -euo pipefail
-          F="$RUNNER_TEMP/game/base.$BASE_FORMAT"
-          echo "File size: $(stat -c%s "$F" 2>/dev/null || stat -f%z "$F") bytes"
-          echo "First 4 bytes:"
-          head -c 4 "$F" | od -c
-          echo "Lines with keys in prod.keys: $(grep -c '=' "$RUNNER_TEMP/prod.keys" || true)"
-          grep -o '^[A-Za-z0-9_]*' "$RUNNER_TEMP/prod.keys" | sort -u || true
+          def download(label, url):
+              folder = downloads / label
+              folder.mkdir(parents=True, exist_ok=True)
+              target = folder / "download"
+              hint = unquote(Path(urlparse(url).path).name)
+              print(f"Downloading {label}...")
+              if is_drive_link(url):
+                  subprocess.run([str(temp / "nx-venv/bin/gdown"), url, "-O", str(target)], check=True)
+              else:
+                  subprocess.run(
+                      ["curl", "-L", "--fail", "--retry", "3", "--connect-timeout", "30",
+                       "-o", str(target), url],
+                      check=True,
+                  )
+              if not target.is_file() or target.stat().st_size == 0:
+                  raise SystemExit(f"{label} download is empty.")
+              print(f"{label}: downloaded {target.stat().st_size:,} bytes")
+              return target, hint
 
-      - name: Prepare base as NSP
-        env:
-          BASE_FORMAT: ${{ inputs.base_format }}
-        run: |
-          set -euo pipefail
-          GAME_DIR="$RUNNER_TEMP/game"
-          OUT="$RUNNER_TEMP/game_nsp"
-          mkdir -p "$OUT"
+          def is_archive(path, hint=""):
+              with path.open("rb") as f:
+                  magic = f.read(8)
+              if any(magic.startswith(m) for m in ARCHIVE_MAGIC):
+                  return True
+              return Path(hint).suffix.lower() in ARCHIVE_EXTS or path.suffix.lower() in ARCHIVE_EXTS
 
-          if [ "$BASE_FORMAT" = "nsz" ]; then
-            "$RUNNER_TEMP/nx-venv/bin/nsz" -D --keys "$RUNNER_TEMP/prod.keys" -o "$OUT" "$GAME_DIR/base.nsz"
-          else
-            cp "$GAME_DIR/base.nsp" "$OUT/base.nsp"
-          fi
+          def extract(path, label, depth=0):
+              folder = downloads / f"{label}-extracted-{depth}"
+              folder.mkdir(parents=True, exist_ok=True)
+              print(f"{label}: extracting archive...")
+              subprocess.run(["7z", "x", "-y", f"-o{folder}", str(path)], check=True,
+                             stdout=subprocess.DEVNULL)
+              files = [p for p in folder.rglob("*") if p.is_file()]
+              if depth < 2:
+                  for nested in list(files):
+                      if is_archive(nested):
+                          files.extend(extract(nested, label, depth + 1))
+              return files
 
-          if [ -f "$GAME_DIR/update.nsp" ]; then
-            cp "$GAME_DIR/update.nsp" "$OUT/"
-          fi
+          def collect_packages(label, url, fallback_ext):
+              target, hint = download(label, url)
+              if is_archive(target, hint):
+                  files = extract(target, label)
+                  packages = [p for p in files if p.suffix.lower() in PACKAGE_EXTS]
+                  if not packages:
+                      raise SystemExit(f"No .nsp/.nsz package found inside the {label} archive.")
+                  return packages
+              ext = Path(hint).suffix.lower()
+              if ext not in PACKAGE_EXTS:
+                  ext = fallback_ext
+              renamed = target.with_suffix(ext)
+              target.rename(renamed)
+              return [renamed]
 
-          ls -lh "$OUT"
-          test -n "$(find "$OUT" -maxdepth 1 -iname '*.nsp' ! -iname '*update*' -print -quit)"
+          def install(package, output_name):
+              if package.suffix.lower() == ".nsz":
+                  staging = downloads / f"decompress-{output_name}"
+                  staging.mkdir(parents=True, exist_ok=True)
+                  subprocess.run(
+                      [str(temp / "nx-venv/bin/nsz"), "-D", "--keys", str(keys),
+                       "-o", str(staging), str(package)],
+                      check=True,
+                  )
+                  produced = [p for p in staging.rglob("*.nsp") if p.is_file()]
+                  if not produced:
+                      raise SystemExit(f"Decompressing {package.name} produced no .nsp file.")
+                  source = max(produced, key=lambda p: p.stat().st_size)
+              else:
+                  source = package
+              destination = out / output_name
+              shutil.copy2(source, destination)
+              print(f"Prepared {output_name}: {destination.stat().st_size:,} bytes")
 
-      - name: List base NSP contents
-        run: |
-          set -euo pipefail
-          F="$(find "$RUNNER_TEMP/game_nsp" -maxdepth 1 -iname '*.nsp' ! -iname '*update*' | head -n1)"
-          echo "Listing: $F"
-          "$RUNNER_TEMP/nx-venv/bin/nsz" -L --keys "$RUNNER_TEMP/prod.keys" "$F"
+          def prepare_single(label, url, output_name, fallback_ext):
+              packages = collect_packages(label, url, fallback_ext)
+              if len(packages) > 1:
+                  packages.sort(key=lambda p: p.stat().st_size, reverse=True)
+                  print(f"{label}: {len(packages)} packages found, using the largest: {packages[0].name}")
+              install(packages[0], output_name)
+
+          prepare_single("base", os.environ["BASE_URL"], "base.nsp",
+                         "." + os.environ.get("BASE_FORMAT", "nsz"))
+
+          if os.environ.get("UPDATE_URL"):
+              prepare_single("update", os.environ["UPDATE_URL"], "update.nsp", ".nsp")
+          else:
+              print("No UPDATE_URL secret set; skipping update.")
+
+          dlc_urls = [u for u in re.split(r"\s+", os.environ.get("DLC_URL", "").strip()) if u]
+          if dlc_urls:
+              count = 0
+              for index, url in enumerate(dlc_urls, start=1):
+                  for package in collect_packages(f"dlc{index}", url, ".nsp"):
+                      count += 1
+                      install(package, f"dlc{count}.nsp")
+          else:
+              print("No DLC_URL secret set; skipping DLC.")
+
+          prepared = sorted(p.name for p in out.glob("*.nsp"))
+          if "base.nsp" not in prepared:
+              raise SystemExit("base.nsp was not prepared.")
+          print("Prepared packages:", ", ".join(prepared))
+          PY
 
       - name: Build unsigned IPA
         working-directory: nxnative
