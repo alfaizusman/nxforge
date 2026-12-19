@@ -1,7 +1,7 @@
 # NXNative iOS IPA Builder
 
 Build an unsigned iOS IPA from your own Nintendo Switch game dump using
-[NXNative](https://github.com/mianmuhammadse/nxnative) and GitHub Actions —
+[NXNative](https://github.com/mianmuhammadse/nxnative-nobc) and GitHub Actions —
 no Mac required.
 
 This repository contains a single GitHub Actions workflow that downloads a
@@ -74,13 +74,44 @@ your preferred sideloading method.
 
 ## Tested games
 
+### Tested with this workflow
+
 | Game         | Status                              |
 | ------------ | ----------------------------------- |
 | A Short Hike | ✅ Builds and runs flawlessly       |
 
-Compatibility depends on NXNative itself; not every Switch game will work.
-If you test another game, feel free to open a pull request adding it here
-with its status and any limitations — without any game files, of course.
+### Tested upstream and in the fork
+
+This workflow builds with
+[mianmuhammadse/nxnative-nobc](https://github.com/mianmuhammadse/nxnative-nobc)
+(branch `no-bc`), a fork of
+[seedds/nxnative](https://github.com/seedds/nxnative), so its compatibility
+is NXNative's compatibility. The fork adds support for the iPhone 15 and
+other A16 devices without BC texture support, tested on an iPhone 15 with:
+
+- **Metroid Dread**
+- **The Legend of Zelda: Breath of the Wild** (needs the Increased Memory
+  Limit capability added when signing)
+- **Until Then** (Vulkan/Godot)
+
+Not every upstream game has been run on the A16 yet, so check each game's
+notes for what was actually tested and on which device.
+
+Upstream NXNative maintains profiles and per-game notes for hundreds of
+Switch games — including Tears of the Kingdom, Breath of the Wild, Super
+Mario Odyssey, Mario Kart 8 Deluxe, Metroid Dread, Hollow Knight:
+Silksong, Hades, Celeste, and Balatro. For the full, current picture, see:
+
+- [NXNative's tested games table](https://github.com/mianmuhammadse/nxnative-nobc/blob/no-bc/dm/games/README.md#games)
+  — every profiled game, with tested builds, engines, and known issues
+- [Community Game Compatibility List](https://heyflorin.github.io/nx-game-list/)
+  — filter games by platform and status
+
+Compatibility depends on NXNative itself and on your device; a game being
+listed upstream does not guarantee it runs well on every iPhone. If you
+test another game with this workflow, feel free to open a pull request
+adding it to the table above with its status and any limitations — without
+any game files, of course.
 
 ## ⚠️ Security notes
 
@@ -111,7 +142,7 @@ with its status and any limitations — without any game files, of course.
 
 ## Credits
 
-- [NXNative](https://github.com/mianmuhammadse/nxnative) by
+- [NXNative](https://github.com/mianmuhammadse/nxnative-nobc) by
   mianmuhammadse — the actual porting/build tooling this workflow runs.
   This repository is only a GitHub Actions wrapper around it.
 - [`nsz`](https://github.com/nicoboss/nsz) and
