@@ -4,8 +4,12 @@
 # Required repo secrets:
 #   BASE_URL     Link (Google Drive or direct) to your base game file
 #   PROD_KEYS    Full contents of your prod.keys, dumped from your own console
-# Optional repo secret:
+# Optional repo secrets:
 #   UPDATE_URL   Link to the game's update file, if you have one
+#   GOFILE_TOKEN  Optional GoFile account token. Without it, the IPA is
+#                 uploaded to a guest GoFile account and the download link
+#                 is printed in the job summary. Anyone with that link can
+#                 download it, so keep this repository private.
 #
 # When you run the workflow, choose:
 #   game_name    A short name used for folders and the artifact (e.g. mygame)
@@ -38,12 +42,23 @@ jobs:
     timeout-minutes: 360
 
     steps:
+      - name: Validate game name
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$GAME_NAME" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]*$'; then
+            echo "::error::game_name must use only letters, numbers and dashes, and start with a letter or number."
+            exit 1
+          fi
+
       - name: Check out NXNative No-BC
         uses: actions/checkout@v4
         with:
           repository: mianmuhammadse/nxnative
           ref: no-bc
           path: nxnative
+          persist-credentials: false
 
       - name: Check available disk space
         run: df -h /
@@ -87,6 +102,7 @@ jobs:
           fi
 
           printf '%s' "$PROD_KEYS" > "$RUNNER_TEMP/prod.keys"
+          chmod 600 "$RUNNER_TEMP/prod.keys"
           ls -lh "$GAME_DIR"
           test -s "$GAME_DIR/base.$BASE_FORMAT"
           test -s "$RUNNER_TEMP/prod.keys"
@@ -136,20 +152,97 @@ jobs:
         working-directory: nxnative
         env:
           DM_NO_BC_ASTC: all
+          GAME_NAME: ${{ inputs.game_name }}
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/nx-venv/bin/python" scripts/build_ipa_from_nsp.py "$RUNNER_TEMP/game_nsp" -k "$RUNNER_TEMP/prod.keys" --allow-other-metal -o "$RUNNER_TEMP/${{ inputs.game_name }}.ipa"
+          "$RUNNER_TEMP/nx-venv/bin/python" scripts/build_ipa_from_nsp.py "$RUNNER_TEMP/game_nsp" -k "$RUNNER_TEMP/prod.keys" --allow-other-metal -o "$RUNNER_TEMP/$GAME_NAME.ipa"
+          test -s "$RUNNER_TEMP/$GAME_NAME.ipa"
+          ls -lh "$RUNNER_TEMP/$GAME_NAME.ipa"
 
-      - name: Upload unsigned IPA and build diagnostics
+      - name: Upload IPA to GoFile
+        if: success()
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+          GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
+        run: |
+          set -euo pipefail
+          IPA="$RUNNER_TEMP/$GAME_NAME.ipa"
+          test -s "$IPA"
+          echo "Uploading $(basename "$IPA") ($(stat -f%z "$IPA") bytes) to GoFile..."
+
+          AUTH_ARGS=()
+          if [ -n "${GOFILE_TOKEN:-}" ]; then
+            AUTH_ARGS=(-H "Authorization: Bearer $GOFILE_TOKEN")
+            echo "Using your GoFile account token."
+          else
+            echo "No GOFILE_TOKEN secret set; uploading as a GoFile guest."
+          fi
+
+          RESPONSE="$RUNNER_TEMP/gofile-response.json"
+          for attempt in 1 2 3; do
+            if curl -sS --fail-with-body \
+                --connect-timeout 30 --max-time 7200 \
+                ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} \
+                -F "file=@$IPA" \
+                "https://upload.gofile.io/uploadfile" \
+                -o "$RESPONSE"; then
+              break
+            fi
+            echo "GoFile upload attempt $attempt failed."
+            cat "$RESPONSE" 2>/dev/null || true
+            if [ "$attempt" = "3" ]; then
+              echo "::error::GoFile upload failed after 3 attempts."
+              exit 1
+            fi
+            sleep 15
+          done
+
+          LINK="$("$RUNNER_TEMP/nx-venv/bin/python" - "$RESPONSE" "$IPA" <<'PY'
+          import json
+          import os
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as f:
+              payload = json.load(f)
+
+          if payload.get("status") != "ok":
+              raise SystemExit(f"GoFile returned an error: {payload}")
+
+          data = payload.get("data") or {}
+          link = data.get("downloadPage")
+          if not link:
+              raise SystemExit(f"GoFile response had no downloadPage: {payload}")
+
+          size = data.get("size")
+          local_size = os.path.getsize(sys.argv[2])
+          if size is not None and int(size) != local_size:
+              raise SystemExit(
+                  f"GoFile size mismatch: uploaded {size} bytes, local file is {local_size} bytes."
+              )
+
+          print(link)
+          PY
+          )"
+
+          echo "GoFile download link: $LINK"
+          echo "::notice title=GoFile download::$LINK"
+          {
+            echo "## 📥 Your IPA is ready"
+            echo ""
+            echo "**[Download $GAME_NAME.ipa from GoFile]($LINK)**"
+            echo ""
+            echo "Anyone with this link can download it. Do not share it publicly."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.game_name }}-unsigned-ipa
+          name: ${{ inputs.game_name }}-build-logs
           path: |
-            ${{ runner.temp }}/${{ inputs.game_name }}.ipa
-            ${{ runner.temp }}/game/*_build/logs/**
-            ${{ runner.temp }}/game/*_build/profile/**
-          if-no-files-found: warn
+            ${{ runner.temp }}/game_nsp/*_build/logs/**
+            ${{ runner.temp }}/game_nsp/*_build/profile/**
+          if-no-files-found: ignore
           retention-days: 7
 
       - name: Remove temporary keys
