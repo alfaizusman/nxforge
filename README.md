@@ -93,6 +93,7 @@ your preferred sideloading method.
 | Game         | Status                              |
 | ------------ | ----------------------------------- |
 | A Short Hike | ✅ Builds and runs flawlessly       |
+| OMORI        | ✅ Builds and runs; update applied (v1.0.2) |
 
 ### Tested upstream and in the fork
 
