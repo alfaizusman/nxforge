@@ -1,4 +1,4 @@
-# Generic NXNative iOS port workflow.
+# NXForge — generic iOS IPA builder workflow.
 # Works for any game you own. You supply your own dump and keys through secrets.
 #
 # Required repo secrets:
@@ -18,7 +18,7 @@
 #   game_name    A short name used for folders and the artifact (e.g. mygame)
 #   base_format  "nsz" for a compressed base, "nsp" for a plain one
 
-name: NXNative iOS Port (generic)
+name: NXForge
 
 on:
   workflow_dispatch:
