@@ -42,7 +42,7 @@ theirs, everything around it is built here:
 - 📱 **iPhone 15 / A16 support** via Muhammad's `nxnative-nobc` fork
 - 🧾 **Build logs kept** as a small artifact for debugging, without
   slowing down your IPA download
-- ✅ **Tested by me** — A Short Hike and OMORI (with update) build and run
+- ✅ **Tested by me** — A Short Hike, OMORI (with update), and Pokémon Legends: Arceus (60 FPS on A16) build and run
 
 ## How it works
 
@@ -118,6 +118,7 @@ your preferred sideloading method.
 | ------------ | ----------------------------------- |
 | A Short Hike | ✅ Builds and runs flawlessly       |
 | OMORI        | ✅ Builds and runs; update applied (v1.0.2) |
+| Pokémon Legends: Arceus | ✅ Builds and runs at 60 FPS on A16 (iPhone 15) |
 
 ### Tested upstream and in the fork
 
