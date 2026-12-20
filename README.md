@@ -124,6 +124,7 @@ your preferred sideloading method.
 | OMORI        | ✅ Builds and runs; update applied (v1.0.2) |
 | Pokémon Legends: Arceus | ✅ Builds and runs at 60 FPS on A16 (iPhone 15) |
 | Another Crab's Treasure | ✅ Builds and runs with split RomFS |
+| Wild West Crops | ✅ Builds and runs at 60 FPS on iPhone 15 |
 
 ### Tested upstream and in the fork
 
