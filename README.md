@@ -34,6 +34,7 @@ theirs, everything around it is built here:
   (even nested archives) are extracted automatically; plain `.nsp`/`.nsz`
   files work too
 - 🗜️ **NSZ decompression** handled for you before the build
+- ✂️ **Optional RomFS split** (`split_romfs`) — small IPA + separate `RomFS.img` for no-DLC games
 - 🚀 **Fast GoFile upload** — the finished IPA goes straight to GoFile
   and the download link lands in your job summary, instead of the slow
   GitHub artifact download
@@ -119,6 +120,7 @@ your preferred sideloading method.
 | A Short Hike | ✅ Builds and runs flawlessly       |
 | OMORI        | ✅ Builds and runs; update applied (v1.0.2) |
 | Pokémon Legends: Arceus | ✅ Builds and runs at 60 FPS on A16 (iPhone 15) |
+| Another Crab's Treasure | ✅ Builds and runs with split RomFS |
 
 ### Tested upstream and in the fork
 
