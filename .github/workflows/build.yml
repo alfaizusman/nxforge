@@ -35,7 +35,11 @@ on:
           - nsz
           - nsp
         default: "nsz"
-
+      split_romfs:
+        description: "Split RomFS out of the IPA (no-DLC games only)"
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -238,6 +242,40 @@ jobs:
           test -s "$RUNNER_TEMP/$GAME_NAME.ipa"
           ls -lh "$RUNNER_TEMP/$GAME_NAME.ipa"
 
+      - name: Split RomFS from IPA
+        if: inputs.split_romfs
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+          DLC_URL: ${{ secrets.DLC_URL }}
+        run: |
+          set -euo pipefail
+          if [ -n "${DLC_URL:-}" ]; then
+            echo "::error::split_romfs is not supported for games with DLC. Remove DLC_URL or turn split_romfs off."
+            exit 1
+          fi
+          "$RUNNER_TEMP/nx-venv/bin/python" - "$RUNNER_TEMP/$GAME_NAME.ipa" "$RUNNER_TEMP/RomFS.img" <<'PY'
+          import os, shutil, sys, zipfile
+          ipa, romfs_out = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(ipa) as z:
+              names = z.namelist()
+              romfs = [n for n in names if n.lower().endswith('.app/romfs.img')]
+              if not romfs:
+                  raise SystemExit('No romfs.img found inside IPA; cannot split.')
+              romfs = romfs[0]
+              with z.open(romfs) as src, open(romfs_out, 'wb') as dst:
+                  shutil.copyfileobj(src, dst, 1024 * 1024)
+              tmp = ipa + '.split'
+              with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as out:
+                  for item in z.infolist():
+                      if item.filename == romfs:
+                          continue
+                      out.writestr(item, z.read(item.filename))
+          os.replace(tmp, ipa)
+          print(f"Split {romfs} -> RomFS.img ({os.path.getsize(romfs_out)} bytes)")
+          print(f"IPA is now {os.path.getsize(ipa)} bytes")
+          PY
+          test -s "$RUNNER_TEMP/RomFS.img"
+          ls -lh "$RUNNER_TEMP/$GAME_NAME.ipa" "$RUNNER_TEMP/RomFS.img"
       - name: Upload IPA to GoFile
         if: success()
         env:
@@ -312,6 +350,30 @@ jobs:
             echo ""
             echo "Anyone with this link can download it. Do not share it publicly."
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/RomFS.img" ]; then
+            ROMFS="$RUNNER_TEMP/RomFS.img"
+            echo "Uploading RomFS.img ($(stat -f%z "$ROMFS") bytes) to GoFile..."
+            for attempt in 1 2 3; do
+              if curl -sS --fail-with-body --connect-timeout 30 --max-time 7200 \
+                  ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} \
+                  -F "file=@$ROMFS" \
+                  "https://upload.gofile.io/uploadfile" \
+                  -o "$RESPONSE"; then
+                break
+              fi
+              echo "RomFS GoFile upload attempt $attempt failed."
+              if [ "$attempt" = "3" ]; then exit 1; fi
+              sleep 15
+            done
+          ROMFS_LINK="$("$RUNNER_TEMP/nx-venv/bin/python" -c "import json,sys; d=json.load(open(sys.argv[1])); assert d.get('status')=='ok', d; print(d['data']['downloadPage'])" "$RESPONSE")"
+          echo "RomFS GoFile download link: $ROMFS_LINK"
+          {
+            echo ""
+            echo "**[Download RomFS.img from GoFile]($ROMFS_LINK)**"
+            echo ""
+            echo "Install the IPA, then place RomFS.img in the app's Documents folder (exact name: RomFS.img)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload build diagnostics
         if: always()
