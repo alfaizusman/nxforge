@@ -40,6 +40,15 @@ on:
         required: false
         type: boolean
         default: false
+      upload_host:
+        description: "Where to upload the IPA"
+        required: true
+        type: choice
+        options:
+          - gofile
+          - dropdrive
+          - both
+        default: "gofile"
 permissions:
   contents: read
 
@@ -277,7 +286,7 @@ jobs:
           test -s "$RUNNER_TEMP/RomFS.img"
           ls -lh "$RUNNER_TEMP/$GAME_NAME.ipa" "$RUNNER_TEMP/RomFS.img"
       - name: Upload IPA to GoFile
-        if: success()
+        if: success() && inputs.upload_host != 'dropdrive'
         env:
           GAME_NAME: ${{ inputs.game_name }}
           GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
@@ -373,6 +382,171 @@ jobs:
             echo ""
             echo "Install the IPA, then place RomFS.img in the app's Documents folder (exact name: RomFS.img)."
           } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload to DropDrive
+        if: success() && inputs.upload_host != 'gofile'
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+          DROPDRIVE_TOKEN: ${{ secrets.DROPDRIVE_TOKEN }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/dropdrive_upload.py" <<'PYEOF'
+          import hashlib, json, math, os, sys, threading, time, urllib.request, urllib.error
+
+          BASE = "https://dropdrive.rip"
+          TOKEN = os.environ.get("DROPDRIVE_TOKEN", "").strip()
+
+          def req(method, url, body=None, headers=None, raw=False, timeout=7200):
+              h = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "Accept": "application/json"}
+              h.update(headers or {})
+              data = None
+              if body is not None:
+                  if raw:
+                      data = body
+                  else:
+                      data = json.dumps(body).encode()
+                      h["Content-Type"] = "application/json"
+              if TOKEN and url.startswith(BASE):
+                  h["Authorization"] = f"Bearer {TOKEN}"
+              r = urllib.request.Request(url, data=data, headers=h, method=method)
+              try:
+                  with urllib.request.urlopen(r, timeout=timeout) as resp:
+                      payload = resp.read()
+                      return resp.status, resp.headers, json.loads(payload) if payload else {}
+              except urllib.error.HTTPError as e:
+                  payload = e.read().decode(errors="replace")
+                  raise SystemExit(f"DropDrive {method} {url} failed {e.code}: {payload[:500]}")
+
+          def pow_solve():
+              _, _, d = req("GET", f"{BASE}/api/upload/pow-challenge", timeout=60)
+              if d.get("skipPow"):
+                  return {}
+              challenge, difficulty = d["challenge"], int(d["difficulty"])
+              nonce = 0
+              while True:
+                  digest = hashlib.sha256(f"{challenge}{nonce}".encode()).digest()
+                  bits = 0
+                  for b in digest:
+                      if b == 0:
+                          bits += 8
+                      else:
+                          bits += 8 - b.bit_length()
+                          break
+                  if bits >= difficulty:
+                      return {"powChallenge": challenge, "powNonce": str(nonce)}
+                  nonce += 1
+          
+          def upload(path):
+              name = os.path.basename(path)
+              size = os.path.getsize(path)
+              try:
+                  _, _, cfg = req("GET", f"{BASE}/api/config", timeout=60)
+              except SystemExit:
+                  cfg = {}
+              chunk = int(cfg.get("chunkSizeBytes") or 100000000)
+              total_chunks = max(1, math.ceil(size / chunk))
+              for session_try in (1, 2):
+                  body = {"fileName": name, "fileSize": size, "totalChunks": total_chunks}
+                  if not TOKEN:
+                      body.update(pow_solve())
+                  _, _, init = req("POST", f"{BASE}/api/upload/init", body, timeout=120)
+                  if not init.get("success"):
+                      raise SystemExit(f"DropDrive init failed: {init}")
+                  session_id = init["sessionId"]
+                  print(f"DropDrive session {session_id} backend={init.get('uploadBackend', 'node')} try={session_try}", flush=True)
+                  try:
+                      if init.get("uploadBackend") == "s3":
+                          upload_token = init["uploadToken"]
+                          stop = threading.Event()
+                          def heartbeat():
+                              while not stop.wait(30):
+                                  try:
+                                      req("POST", f"{BASE}/api/upload/s3-heartbeat",
+                                          {"sessionId": session_id, "uploadToken": upload_token}, timeout=60)
+                                  except SystemExit:
+                                      pass
+                          threading.Thread(target=heartbeat, daemon=True).start()
+                          try:
+                              parts = []
+                              if init.get("uploadMode") == "single":
+                                  with open(path, "rb") as f:
+                                      data = f.read()
+                                  _, headers, _ = put_bytes(init["uploadUrl"], data)
+                                  parts = [{"PartNumber": 1, "ETag": headers.get("ETag")}]
+                              else:
+                                  part_size = int(init["partSize"]); part_count = int(init["partCount"])
+                                  with open(path, "rb") as f:
+                                      for n in range(1, part_count + 1):
+                                          data = f.read(part_size)
+                                          _, _, signed = req("POST", f"{BASE}/api/upload/s3-part",
+                                              {"sessionId": session_id, "uploadToken": upload_token, "partNumber": n}, timeout=120)
+                                          _, headers, _ = put_bytes(signed["url"], data)
+                                          parts.append({"PartNumber": n, "ETag": headers.get("ETag")})
+                                          print(f"  part {n}/{part_count} done", flush=True)
+                              req("POST", f"{BASE}/api/upload/s3-complete",
+                                  {"sessionId": session_id, "uploadToken": upload_token, "parts": parts}, timeout=300)
+                          finally:
+                              stop.set()
+                          complete_body = {"sessionId": session_id, "uploadToken": upload_token}
+                      else:
+                          server = init["storageServerUrl"].rstrip("/")
+                          csize = int(init.get("chunkSize") or chunk)
+                          count = max(1, math.ceil(size / csize))
+                          with open(path, "rb") as f:
+                              for i in range(count):
+                                  data = f.read(csize)
+                                  url = f"{server}/files/{session_id}/{i}" + ("?last=1" if i == count - 1 else "")
+                                  req("POST", url, data, {"Content-Type": "application/octet-stream"}, raw=True)
+                                  print(f"  chunk {i+1}/{count} done", flush=True)
+                          complete_body = {"sessionId": session_id}
+                      break
+                  except SystemExit:
+                      if session_try == 2:
+                          raise
+                      print("DropDrive session failed; retrying with a new session...", flush=True)
+              _, _, done = req("POST", f"{BASE}/api/upload/complete", complete_body, timeout=300)
+              if not done.get("success"):
+                  raise SystemExit(f"DropDrive complete failed: {done}")
+              link = done.get("downloadUrl") or f"/d/{done.get('shortCode')}"
+              if link.startswith("/"):
+                  link = BASE + link
+              print(link)
+          
+          def put_bytes(url, data):
+              for attempt in (1, 2, 3):
+                  r = urllib.request.Request(url, data=data, method="PUT")
+                  try:
+                      with urllib.request.urlopen(r, timeout=7200) as resp:
+                          resp.read()
+                          return resp.status, resp.headers, {}
+                  except urllib.error.HTTPError as e:
+                      if attempt == 3 or e.code not in (408, 429) and e.code < 500:
+                          raise SystemExit(f"DropDrive part PUT failed {e.code}: {e.read().decode(errors='replace')[:300]}")
+                      time.sleep(5 * attempt)
+                  except Exception:
+                      if attempt == 3:
+                          raise
+                      time.sleep(5 * attempt)
+
+          if __name__ == "__main__":
+              upload(sys.argv[1])
+          PYEOF
+          LINK="$("$RUNNER_TEMP/nx-venv/bin/python" "$RUNNER_TEMP/dropdrive_upload.py" "$RUNNER_TEMP/$GAME_NAME.ipa" | tail -n 1)"
+          echo "DropDrive download link: $LINK"
+          {
+            echo ""
+            echo "**[Download $GAME_NAME.ipa from DropDrive]($LINK)**"
+            echo ""
+            echo "Anyone with this link can download it. Do not share it publicly."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/RomFS.img" ]; then
+            ROMFS_LINK="$("$RUNNER_TEMP/nx-venv/bin/python" "$RUNNER_TEMP/dropdrive_upload.py" " | tail -n 1)"
+            echo "RomFS DropDrive download link: $ROMFS_LINK"
+            {
+              echo ""
+              echo "**[Download RomFS.img from DropDrive]($ROMFS_LINK)**"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload build diagnostics
