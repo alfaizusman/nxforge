@@ -35,9 +35,9 @@ theirs, everything around it is built here:
   files work too
 - 🗜️ **NSZ decompression** handled for you before the build
 - ✂️ **Optional RomFS split** (`split_romfs`) — small IPA + separate `RomFS.img` for no-DLC games
-- 🚀 **Fast GoFile upload** — the finished IPA goes straight to GoFile
-  and the download link lands in your job summary, instead of the slow
-  GitHub artifact download
+- 🚀 **Fast upload, your choice** — GoFile, DropDrive, or both (`upload_host`);
+  download link(s) land in your job summary instead of the slow GitHub
+  artifact download
 - 🔐 **Private by design** — your dump links and `prod.keys` live only in
   GitHub Secrets, never in the repo
 - 📱 **iPhone 15 / A16 support** via Muhammad's `nxnative-nobc` fork
@@ -82,6 +82,7 @@ Actions** in your fork and add these repository secrets:
 | `UPDATE_URL` | Optional. Private download link for the update (`.nsp`/`.nsz`, or an archive containing it) |
 | `DLC_URL` | Optional. Private download link(s) for DLC — one per line if you have several |
 | `GOFILE_TOKEN` | Optional. Your GoFile account token; without it, uploads use a guest account |
+| `DROPDRIVE_TOKEN` | Optional. Your DropDrive account token; without it, uploads are anonymous |
 | `PROD_KEYS`  | The full contents of your own `prod.keys` file                          |
 
 Secrets are never copied when a repository is forked, so every fork uses
@@ -98,6 +99,8 @@ fill in:
 | ------------- | --------------------------------------------------------------------------- |
 | `game_name`   | Name for the app and artifact (letters, numbers, spaces, and hyphens only)   |
 | `base_format` | Format of the file behind `BASE_URL`: `nsz` (default) or `nsp`              |
+| `upload_host` | Where to upload the IPA: `gofile` (default), `dropdrive`, or `both` |
+| `split_romfs` | Split RomFS out of the IPA (no-DLC games only) |
 If the `UPDATE_URL` and/or `DLC_URL` secrets are set, those files are
 downloaded and included automatically; leave them unset for a base-only
 build. Each link may be a Google Drive link or any direct download link,
