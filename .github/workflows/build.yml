@@ -52,6 +52,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: nxforge-${{ inputs.game_name }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: xcode-27
@@ -88,6 +92,11 @@ jobs:
           brew install python@3.12 xcodegen zstd glslang p7zip
           echo "$(brew --prefix python@3.12)/bin" >> "$GITHUB_PATH"
 
+      - name: Cache Python packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-nxforge-v1
       - name: Install Python dependencies
         run: |
           python3.12 -m venv "$RUNNER_TEMP/nx-venv"
