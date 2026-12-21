@@ -127,7 +127,7 @@ your preferred sideloading method.
 | Pokémon Legends: Arceus | ✅ Builds and runs at 60 FPS on A16 (iPhone 15) |
 | Another Crab's Treasure | ✅ Builds and runs with split RomFS |
 | Wild West Crops | ✅ Builds and runs at 60 FPS on iPhone 15 |
-| Mario Kart 8 Deluxe | ✅ Builds and runs, split RomFS + DLC, steady 60 FPS on screen (30 + frame gen), ~1 GB RAM (1.2 GB peak) on A16; long first shader compile, heat serious |
+| Mario Kart 8 Deluxe | ✅ Builds and runs, split RomFS + DLC, steady 60 FPS on screen (30 + frame gen), ~1 GB RAM (1.2 GB peak) on A16; long first shader compile, heat serious; also tested at 60 FPS on iPhone 13 (base) |
 
 ### Tested upstream and in the fork
 
