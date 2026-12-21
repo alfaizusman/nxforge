@@ -32,18 +32,28 @@ theirs, everything around it is built here:
   link, your choice
 - 📦 **Archive extraction built in** — `.zip`, `.7z`, and `.rar` files
   (even nested archives) are extracted automatically; plain `.nsp`/`.nsz`
-  files work too
+  files work too; RAR extraction has a fallback if the first extractor fails
 - 🗜️ **NSZ decompression** handled for you before the build
-- ✂️ **Optional RomFS split** (`split_romfs`) — small IPA + separate `RomFS.img` for no-DLC games
+- ✂️ **Optional RomFS split** (`split_romfs`) — small IPA + separate `RomFS.img`; split RomFS now works with DLC too — at your own risk, it may not work with every game
+- 🧹 **Disk cleanup for large games** — frees up runner disk space during
+  the build so big dumps don't run out of room
 - 🚀 **Fast upload, your choice** — GoFile, DropDrive, or both (`upload_host`);
   download link(s) land in your job summary instead of the slow GitHub
-  artifact download
+  artifact download; DropDrive RomFS upload fixed
 - 🔐 **Private by design** — your dump links and `prod.keys` live only in
   GitHub Secrets, never in the repo
 - 📱 **iPhone 15 / A16 support** via Muhammad's `nxnative-nobc` fork
 - 🧾 **Build logs kept** as a small artifact for debugging, without
   slowing down your IPA download
 - ✅ **Tested by me** — A Short Hike, OMORI (with update), and Pokémon Legends: Arceus (60 FPS on A16) build and run
+
+### What's new
+
+- ✂️ Split RomFS now works with DLC — at your own risk, it may not work
+  with every game
+- 📦 RAR extraction fallback if the first extractor fails
+- 🧹 Disk cleanup for large games
+- 🚀 DropDrive RomFS upload fixed
 
 ## How it works
 
@@ -100,7 +110,7 @@ fill in:
 | `game_name`   | Name for the app and artifact (letters, numbers, spaces, and hyphens only)   |
 | `base_format` | Format of the file behind `BASE_URL`: `nsz` (default) or `nsp`              |
 | `upload_host` | Where to upload the IPA: `gofile` (default), `dropdrive`, or `both` |
-| `split_romfs` | Split RomFS out of the IPA (no-DLC games only) |
+| `split_romfs` | Split RomFS out of the IPA (now works with DLC too, at your own risk) |
 If the `UPDATE_URL` and/or `DLC_URL` secrets are set, those files are
 downloaded and included automatically; leave them unset for a base-only
 build. Each link may be a Google Drive link or any direct download link,
@@ -125,6 +135,7 @@ your preferred sideloading method.
 | Pokémon Legends: Arceus | ✅ Builds and runs at 60 FPS on A16 (iPhone 15) |
 | Another Crab's Treasure | ✅ Builds and runs with split RomFS |
 | Wild West Crops | ✅ Builds and runs at 60 FPS on iPhone 15 |
+| Mario Kart 8 Deluxe | ✅ Builds and runs, split RomFS + DLC, steady 60 FPS on screen (30 + frame gen), ~1 GB RAM (1.2 GB peak) on A16; long first shader compile, heat serious |
 
 ### Tested upstream and in the fork
 
@@ -210,4 +221,3 @@ endorsed by Nintendo, Apple, NXNative's authors, or the creators or
 publishers of any game. Use it only with games and keys you have legally
 dumped from hardware and media you own, and respect the laws that apply
 where you live.
-
