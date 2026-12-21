@@ -47,14 +47,6 @@ theirs, everything around it is built here:
   slowing down your IPA download
 - ✅ **Tested by me** — A Short Hike, OMORI (with update), and Pokémon Legends: Arceus (60 FPS on A16) build and run
 
-### What's new
-
-- ✂️ Split RomFS now works with DLC — at your own risk, it may not work
-  with every game
-- 📦 RAR extraction fallback if the first extractor fails
-- 🧹 Disk cleanup for large games
-- 🚀 DropDrive RomFS upload fixed
-
 ## How it works
 
 1. You fork this repository and add your own dump download link(s) and keys
