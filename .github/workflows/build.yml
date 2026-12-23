@@ -36,7 +36,7 @@ on:
           - nsp
         default: "nsz"
       split_romfs:
-        description: "Split RomFS out of the IPA (no-DLC games only)"
+        description: "Split RomFS out of the IPA (with DLC: at your own risk)"
         required: false
         type: boolean
         default: false
@@ -89,7 +89,7 @@ jobs:
           xcodebuild -version
           xcodebuild -downloadComponent MetalToolchain
           brew update
-          brew install python@3.12 xcodegen zstd glslang p7zip
+          brew install python@3.12 xcodegen zstd glslang p7zip unar
           echo "$(brew --prefix python@3.12)/bin" >> "$GITHUB_PATH"
 
       - name: Cache Python packages
@@ -175,8 +175,10 @@ jobs:
               folder = downloads / f"{label}-extracted-{depth}"
               folder.mkdir(parents=True, exist_ok=True)
               print(f"{label}: extracting archive...")
-              subprocess.run(["7z", "x", "-y", f"-o{folder}", str(path)], check=True,
-                             stdout=subprocess.DEVNULL)
+              try:
+                  subprocess.run(["7z", "x", "-y", f"-o{folder}", str(path)], check=True, stdout=subprocess.DEVNULL)
+              except subprocess.CalledProcessError:
+                  subprocess.run(["unar", "-f", "-o", str(folder), str(path)], check=True)
               files = [p for p in folder.rglob("*") if p.is_file()]
               if depth < 2:
                   for nested in list(files):
@@ -249,6 +251,11 @@ jobs:
           print("Prepared packages:", ", ".join(prepared))
           PY
 
+      - name: Free disk space
+        run: |
+          rm -rf "$RUNNER_TEMP/game_downloads" "$RUNNER_TEMP/game_extract" || true
+          brew cleanup -s || true
+          df -h /
       - name: Build unsigned IPA
         working-directory: nxnative
         env:
@@ -260,6 +267,11 @@ jobs:
           test -s "$RUNNER_TEMP/$GAME_NAME.ipa"
           ls -lh "$RUNNER_TEMP/$GAME_NAME.ipa"
 
+      - name: Free disk space before split
+        if: inputs.split_romfs
+        run: |
+          rm -f "$RUNNER_TEMP/game_nsp/base.nsp" "$RUNNER_TEMP/game_nsp/update.nsp" "$RUNNER_TEMP/game_nsp"/dlc*.nsp || true
+          df -h /
       - name: Split RomFS from IPA
         if: inputs.split_romfs
         env:
@@ -267,10 +279,6 @@ jobs:
           DLC_URL: ${{ secrets.DLC_URL }}
         run: |
           set -euo pipefail
-          if [ -n "${DLC_URL:-}" ]; then
-            echo "::error::split_romfs is not supported for games with DLC. Remove DLC_URL or turn split_romfs off."
-            exit 1
-          fi
           "$RUNNER_TEMP/nx-venv/bin/python" - "$RUNNER_TEMP/$GAME_NAME.ipa" "$RUNNER_TEMP/RomFS.img" <<'PY'
           import os, shutil, sys, zipfile
           ipa, romfs_out = sys.argv[1], sys.argv[2]
@@ -550,7 +558,7 @@ jobs:
             echo "Anyone with this link can download it. Do not share it publicly."
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -f "$RUNNER_TEMP/RomFS.img" ]; then
-            ROMFS_LINK="$("$RUNNER_TEMP/nx-venv/bin/python" "$RUNNER_TEMP/dropdrive_upload.py" " | tail -n 1)"
+            ROMFS_LINK="$("$RUNNER_TEMP/nx-venv/bin/python" "$RUNNER_TEMP/dropdrive_upload.py" "$RUNNER_TEMP/RomFS.img" | tail -n 1)"
             echo "RomFS DropDrive download link: $ROMFS_LINK"
             {
               echo ""
