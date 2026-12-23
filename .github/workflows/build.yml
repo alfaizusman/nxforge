@@ -103,6 +103,17 @@ jobs:
           "$RUNNER_TEMP/nx-venv/bin/python" -m pip install --upgrade pip
           "$RUNNER_TEMP/nx-venv/bin/python" -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd gdown
 
+      - name: Free disk space (before download)
+        run: |
+          df -h
+          xcrun simctl shutdown all || true
+          sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes/* ~/Library/Developer/CoreSimulator /Library/Developer/CoreSimulator/Caches/* || true
+          SELECTED_APP="$(xcode-select -p 2>/dev/null | sed 's|/Contents/Developer||')"
+          for app in /Applications/Xcode*.app; do
+            if [ -e "$app" ] && [ "$app" != "$SELECTED_APP" ] && [ "$app" != "/Applications/Xcode_27.2.app" ]; then sudo rm -rf "$app" || true; fi
+          done
+          sudo rm -rf /usr/local/lib/android ~/Library/Android /opt/hostedtoolcache/Android /usr/share/dotnet ~/.dotnet /opt/hostedtoolcache/dotnet ~/Library/Caches/* /Library/Caches/Homebrew ~/.cache/* || true
+          df -h
       - name: Download and prepare game files
         env:
           BASE_URL: ${{ secrets.BASE_URL }}
@@ -179,6 +190,7 @@ jobs:
                   subprocess.run(["7z", "x", "-y", f"-o{folder}", str(path)], check=True, stdout=subprocess.DEVNULL)
               except subprocess.CalledProcessError:
                   subprocess.run(["unar", "-f", "-o", str(folder), str(path)], check=True)
+              path.unlink(missing_ok=True)
               files = [p for p in folder.rglob("*") if p.is_file()]
               if depth < 2:
                   for nested in list(files):
@@ -217,7 +229,13 @@ jobs:
               else:
                   source = package
               destination = out / output_name
-              shutil.copy2(source, destination)
+              try:
+                  os.replace(source, destination)
+              except OSError:
+                  shutil.move(source, destination)
+              if package != source:
+                  package.unlink(missing_ok=True)
+              shutil.rmtree(staging, ignore_errors=True)
               print(f"Prepared {output_name}: {destination.stat().st_size:,} bytes")
 
           def prepare_single(label, url, output_name, fallback_ext):
@@ -226,6 +244,8 @@ jobs:
                   packages.sort(key=lambda p: p.stat().st_size, reverse=True)
                   print(f"{label}: {len(packages)} packages found, using the largest: {packages[0].name}")
               install(packages[0], output_name)
+              shutil.rmtree(downloads / label, ignore_errors=True)
+              shutil.rmtree(downloads / f"{label}-extracted", ignore_errors=True)
 
           prepare_single("base", os.environ["BASE_URL"], "base.nsp",
                          "." + os.environ.get("BASE_FORMAT", "nsz"))
@@ -239,9 +259,12 @@ jobs:
           if dlc_urls:
               count = 0
               for index, url in enumerate(dlc_urls, start=1):
-                  for package in collect_packages(f"dlc{index}", url, ".nsp"):
+                  packages = collect_packages(f"dlc{index}", url, ".nsp")
+                  for package in packages:
                       count += 1
                       install(package, f"dlc{count}.nsp")
+                  shutil.rmtree(downloads / f"dlc{index}", ignore_errors=True)
+                  shutil.rmtree(downloads / f"dlc{index}-extracted", ignore_errors=True)
           else:
               print("No DLC_URL secret set; skipping DLC.")
 
