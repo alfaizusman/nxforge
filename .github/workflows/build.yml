@@ -235,7 +235,7 @@ jobs:
                   shutil.move(source, destination)
               if package != source:
                   package.unlink(missing_ok=True)
-              shutil.rmtree(staging, ignore_errors=True)
+                  shutil.rmtree(staging, ignore_errors=True)
               print(f"Prepared {output_name}: {destination.stat().st_size:,} bytes")
 
           def prepare_single(label, url, output_name, fallback_ext):
