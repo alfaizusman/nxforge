@@ -130,6 +130,7 @@ your preferred sideloading method.
 | Mario Kart 8 Deluxe | ✅ Builds and runs, split RomFS + DLC, steady 60 FPS on screen (30 + frame gen), ~1 GB RAM (1.2 GB peak) on A16; long first shader compile, heat serious; also tested at 60 FPS on iPhone 13 (base) |
 | PAYDAY 2 | ✅ working (update 1.1.0). Needs env.txt in app Documents: `DM_ALIAS_SIZE=0x440000000` |
 | God Eater 3 | ✅ working, 32-60 FPS on iPhone 13 base (update 2.5.1) |
+| Borderlands GOTY | ✅ working, 60 FPS on iPhone 17 |
 
 ### Tested upstream and in the fork
 
