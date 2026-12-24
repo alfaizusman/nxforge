@@ -128,7 +128,7 @@ your preferred sideloading method.
 | Another Crab's Treasure | ✅ Builds and runs with split RomFS |
 | Wild West Crops | ✅ Builds and runs at 60 FPS on iPhone 15 |
 | Mario Kart 8 Deluxe | ✅ Builds and runs, split RomFS + DLC, steady 60 FPS on screen (30 + frame gen), ~1 GB RAM (1.2 GB peak) on A16; long first shader compile, heat serious; also tested at 60 FPS on iPhone 13 (base) |
-| PAYDAY 2 | ✅ working (update 1.1.0). Needs env.txt in app Documents: `DM_ALIAS_SIZE=0x440000000` |
+| PAYDAY 2 | ✅ working (update 1.1.0). Fixed by increasing the memory region from 16 GB to 20 GB in the IPA (no env.txt needed) |
 | God Eater 3 | ✅ working, 32-60 FPS on iPhone 13 base (update 2.5.1) |
 | Borderlands GOTY | ✅ working, 60 FPS on iPhone 17 |
 
