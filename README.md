@@ -24,11 +24,14 @@ one game.
 - 📦 **Archive extraction built in** — `.zip`, `.7z`, `.rar` (even nested);
   plain `.nsp` / `.nsz` work too
 - 🗜️ **NSZ decompression** handled for you
+- ⚡ **Fast parallel downloads** with automatic fallback, plus an early
+  check so bad secrets or links fail in the first minute
 - ✂️ **Optional RomFS split** — small IPA + separate `RomFS.img`; works
   with DLC too, at your own risk
 - 🧹 **Disk cleanup for large games** during the build
-- 🚀 **Fast upload, your choice** — GoFile, DropDrive, or `both`;
-  link(s) land in your job summary
+- 🚀 **Fast upload, your choice** — GoFile, DropDrive, BuzzHeavier,
+  `both`, or `all`; link(s) land in your job summary, with a final
+  report at the end of every run
 - 🔐 **Private by design** — links and `prod.keys` live only in Secrets
 - 📱 **iPhone 15 / A16 support** via Muhammad's `nxnative-nobc` fork
 - 🧾 **Build logs kept** as a small artifact for debugging
@@ -61,6 +64,8 @@ Add these secrets in **Settings → Secrets and variables → Actions**:
 | `DLC_URL` | Optional. DLC link(s), one per line |
 | `GOFILE_TOKEN` | Optional. Without it, guest upload |
 | `DROPDRIVE_TOKEN` | Optional. Without it, anonymous upload |
+| `BUZZHEAVIER_ACCOUNT_ID` | Only for `buzzheavier` / `all`. Keep secret |
+| `BUZZHEAVIER_FOLDER_ID` | Only for `buzzheavier` / `all` |
 
 Secrets are never copied when a repo is forked. Never commit your dump,
 keys, or links.
@@ -74,7 +79,7 @@ keys, or links.
 | `game_name` | Short name, letters/numbers/dashes |
 | `base_format` | `nsz` or `nsp`, must match your file |
 | `split_romfs` | `true` = smaller IPA + separate RomFS (with DLC: at your own risk) |
-| `upload_host` | `gofile`, `dropdrive`, or `both` |
+| `upload_host` | `gofile`, `dropdrive`, `both`, `buzzheavier`, or `all` |
 
 Update and DLC are included automatically if their secrets are set.
 When it finishes, download the IPA from the link in the job summary and
@@ -112,7 +117,7 @@ Compatibility depends on NXNative and your device.
 
 ## Troubleshooting
 
-- **Workflow fails at startup** — check the workflow file for YAML errors.
+- **Early check failed** — fix the secret or link it names, run again.
 - **Download fails** — the link must download without interactive sign-in.
 - **Decryption fails** — `PROD_KEYS` must be complete and unmodified.
 - **Build fails partway** — check the build-logs artifact; it may be an
