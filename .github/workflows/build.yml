@@ -24,11 +24,11 @@ on:
   workflow_dispatch:
     inputs:
       game_name:
-        description: "Short name for your game (letters, numbers, dashes)"
+        description: "Game name (letters, numbers, dashes)"
         required: true
         default: "mygame"
       base_format:
-        description: "Format of your base file"
+        description: "Base format (must match your file)"
         required: true
         type: choice
         options:
@@ -36,12 +36,12 @@ on:
           - nsp
         default: "nsz"
       split_romfs:
-        description: "Split RomFS out of the IPA (with DLC: at your own risk)"
+        description: "Split RomFS out of the IPA"
         required: false
         type: boolean
         default: false
       upload_host:
-        description: "Where to upload the IPA"
+        description: "Upload host"
         required: true
         type: choice
         options:
@@ -72,6 +72,65 @@ jobs:
             exit 1
           fi
 
+      - name: Early check (secrets and links)
+        env:
+          BASE_URL: ${{ secrets.BASE_URL }}
+          UPDATE_URL: ${{ secrets.UPDATE_URL }}
+          DLC_URL: ${{ secrets.DLC_URL }}
+          PROD_KEYS: ${{ secrets.PROD_KEYS }}
+          UPLOAD_HOST: ${{ inputs.upload_host }}
+        run: |
+          set -euo pipefail
+          fail=0
+          check_link() {
+            name="$1"; value="$2"; required="$3"
+            if [ -z "$value" ]; then
+              if [ "$required" = "yes" ]; then
+                echo "::error::$name secret is missing. Set it in Settings > Secrets and variables > Actions."
+                fail=1
+              else
+                echo "$name: not set (optional, skipping)."
+              fi
+              return
+            fi
+            case "$value" in
+              http://*|https://*)
+                echo "$name: link format OK."
+                if curl -sI -L --max-time 20 -o /dev/null "$value"; then
+                  echo "$name: link reachable."
+                else
+                  echo "::warning::$name link did not answer a quick check. It may still work when downloading, continuing."
+                fi
+                ;;
+              *)
+                if printf '%s' "$value" | grep -Eq '^[-A-Za-z0-9_]{20,}$'; then
+                  echo "$name: looks like a Google Drive file ID, OK."
+                else
+                  echo "::error::$name does not look like a link or Drive ID. Check the secret value."
+                  fail=1
+                fi
+                ;;
+            esac
+          }
+          check_link "BASE_URL" "$BASE_URL" yes
+          check_link "UPDATE_URL" "$UPDATE_URL" no
+          if [ -n "$DLC_URL" ]; then
+            echo "DLC_URL: set."
+          else
+            echo "DLC_URL: not set (optional, skipping)."
+          fi
+          if [ -z "$PROD_KEYS" ]; then
+            echo "::error::PROD_KEYS secret is missing. Set it in Settings > Secrets and variables > Actions."
+            fail=1
+          else
+            echo "PROD_KEYS: set."
+          fi
+          if [ "$fail" -ne 0 ]; then
+            echo "Early check failed. Fix the above and run again — no build time was wasted."
+            exit 1
+          fi
+          echo "Early check passed."
+
       - name: Check out NXNative No-BC
         uses: actions/checkout@v4
         with:
@@ -89,7 +148,7 @@ jobs:
           xcodebuild -version
           xcodebuild -downloadComponent MetalToolchain
           brew update
-          brew install python@3.12 xcodegen zstd glslang p7zip unar
+          brew install python@3.12 xcodegen zstd glslang p7zip unar aria2
           echo "$(brew --prefix python@3.12)/bin" >> "$GITHUB_PATH"
 
       - name: Cache Python packages
@@ -165,11 +224,32 @@ jobs:
               if is_drive_link(url):
                   subprocess.run([str(temp / "nx-venv/bin/gdown"), url, "-O", str(target)], check=True)
               else:
-                  subprocess.run(
-                      ["curl", "-L", "--fail", "--retry", "3", "--connect-timeout", "30",
-                       "-o", str(target), url],
-                      check=True,
+                  # Fast path: 16 parallel connections (aria2). Many file
+                  # hosts throttle a single connection to ~400 KB/s but
+                  # allow much more in total across connections. If the
+                  # host refuses range/parallel requests, fall back to the
+                  # original single-connection curl below.
+                  aria2 = subprocess.run(
+                      ["aria2c", "--max-connection-per-server=16", "--split=16",
+                       "--min-split-size=1M", "--continue=true",
+                       "--max-tries=5", "--retry-wait=5",
+                       "--connect-timeout=30", "--timeout=60",
+                       "--lowest-speed-limit=256K",
+                       "--file-allocation=none", "--summary-interval=10",
+                       "--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+                       "-d", str(folder), "-o", "download", url],
                   )
+                  if aria2.returncode != 0 or not target.is_file() or target.stat().st_size == 0:
+                      print(f"{label}: aria2 failed, falling back to curl...")
+                      target.unlink(missing_ok=True)
+                      Path(str(target) + ".aria2").unlink(missing_ok=True)
+                      subprocess.run(
+                          ["curl", "-L", "--fail", "--retry", "5", "--retry-delay", "5",
+                           "--connect-timeout", "30",
+                           "--speed-limit", "262144", "--speed-time", "120",
+                           "-o", str(target), url],
+                          check=True,
+                      )
               if not target.is_file() or target.stat().st_size == 0:
                   raise SystemExit(f"{label} download is empty.")
               print(f"{label}: downloaded {target.stat().st_size:,} bytes")
@@ -326,7 +406,7 @@ jobs:
           test -s "$RUNNER_TEMP/RomFS.img"
           ls -lh "$RUNNER_TEMP/$GAME_NAME.ipa" "$RUNNER_TEMP/RomFS.img"
       - name: Upload IPA to GoFile
-        if: success() && inputs.upload_host != 'dropdrive'
+        if: success() && (inputs.upload_host == 'gofile' || inputs.upload_host == 'both')
         env:
           GAME_NAME: ${{ inputs.game_name }}
           GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
@@ -425,7 +505,7 @@ jobs:
           fi
 
       - name: Upload to DropDrive
-        if: success() && inputs.upload_host != 'gofile'
+        if: success() && (inputs.upload_host == 'dropdrive' || inputs.upload_host == 'both')
         env:
           GAME_NAME: ${{ inputs.game_name }}
           DROPDRIVE_TOKEN: ${{ secrets.DROPDRIVE_TOKEN }}
@@ -599,6 +679,38 @@ jobs:
             ${{ runner.temp }}/game_nsp/*_build/profile/**
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Final report
+        if: always()
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+          BASE_FORMAT: ${{ inputs.base_format }}
+          SPLIT_ROMFS: ${{ inputs.split_romfs }}
+          UPLOAD_HOST: ${{ inputs.upload_host }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set +e
+          {
+            echo "## NXForge final report"
+            echo ""
+            echo "- Game: $GAME_NAME"
+            echo "- Base format: $BASE_FORMAT"
+            echo "- Split RomFS: $SPLIT_ROMFS"
+            echo "- Upload host: $UPLOAD_HOST"
+            echo "- Result: $JOB_STATUS"
+            if [ -s "$RUNNER_TEMP/$GAME_NAME.ipa" ]; then
+              echo "- IPA size: $(du -h "$RUNNER_TEMP/$GAME_NAME.ipa" | cut -f1)"
+            fi
+            if [ -s "$RUNNER_TEMP/RomFS.img" ]; then
+              echo "- RomFS size: $(du -h "$RUNNER_TEMP/RomFS.img" | cut -f1)"
+              echo "- Next step: install the IPA, then place RomFS.img in the app's Documents folder (exact name: RomFS.img)."
+            elif [ "$JOB_STATUS" = "success" ]; then
+              echo "- Next step: download the IPA from the upload link above and sideload it."
+            else
+              echo "- Next step: check the first red step in the log above; that is where it stopped."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
 
       - name: Remove temporary keys
         if: always()
