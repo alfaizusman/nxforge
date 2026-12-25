@@ -24,6 +24,7 @@ one game.
 - 📦 **Archive extraction built in** — `.zip`, `.7z`, `.rar` (even nested);
   plain `.nsp` / `.nsz` work too
 - 🗜️ **NSZ decompression** handled for you
+- 🎨 Optional launcher themes: background art, game logo, coloured controls
 - ⚡ **Fast parallel downloads** with automatic fallback, plus an early
   check so bad secrets or links fail in the first minute
 - ✂️ **Optional RomFS split** — small IPA + separate `RomFS.img`; works
@@ -79,6 +80,10 @@ keys, or links.
 | `game_name` | Short name, letters/numbers/dashes |
 | `base_format` | `nsz` or `nsp`, must match your file |
 | `split_romfs` | `true` = smaller IPA + separate RomFS (with DLC: at your own risk) |
+| `theme_color` | Optional hex colour, e.g. `D97706` (empty = no theme) |
+| `background_url` | Optional background image URL |
+| `logo_url` | Optional transparent logo PNG URL |
+| `theme_style` | Play button style: pill, angled, plaque, brush, outline |
 | `upload_host` | `gofile`, `dropdrive`, `both`, `buzzheavier`, or `all` |
 
 Update and DLC are included automatically if their secrets are set.
