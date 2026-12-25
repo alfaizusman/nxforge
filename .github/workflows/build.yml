@@ -48,6 +48,8 @@ on:
           - gofile
           - dropdrive
           - both
+          - buzzheavier
+          - all
         default: "gofile"
 permissions:
   contents: read
@@ -78,6 +80,8 @@ jobs:
           UPDATE_URL: ${{ secrets.UPDATE_URL }}
           DLC_URL: ${{ secrets.DLC_URL }}
           PROD_KEYS: ${{ secrets.PROD_KEYS }}
+          BUZZHEAVIER_ACCOUNT_ID: ${{ secrets.BUZZHEAVIER_ACCOUNT_ID }}
+          BUZZHEAVIER_FOLDER_ID: ${{ secrets.BUZZHEAVIER_FOLDER_ID }}
           UPLOAD_HOST: ${{ inputs.upload_host }}
         run: |
           set -euo pipefail
@@ -125,6 +129,16 @@ jobs:
           else
             echo "PROD_KEYS: set."
           fi
+          case "$UPLOAD_HOST" in
+            buzzheavier|all)
+              if [ -z "$BUZZHEAVIER_ACCOUNT_ID" ]; then
+                echo "::error::upload_host is $UPLOAD_HOST but BUZZHEAVIER_ACCOUNT_ID secret is missing."
+                fail=1
+              else
+                echo "BuzzHeavier secrets: set."
+              fi
+              ;;
+          esac
           if [ "$fail" -ne 0 ]; then
             echo "Early check failed. Fix the above and run again — no build time was wasted."
             exit 1
@@ -406,7 +420,7 @@ jobs:
           test -s "$RUNNER_TEMP/RomFS.img"
           ls -lh "$RUNNER_TEMP/$GAME_NAME.ipa" "$RUNNER_TEMP/RomFS.img"
       - name: Upload IPA to GoFile
-        if: success() && (inputs.upload_host == 'gofile' || inputs.upload_host == 'both')
+        if: success() && (inputs.upload_host == 'gofile' || inputs.upload_host == 'both' || inputs.upload_host == 'all')
         env:
           GAME_NAME: ${{ inputs.game_name }}
           GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
@@ -505,7 +519,7 @@ jobs:
           fi
 
       - name: Upload to DropDrive
-        if: success() && (inputs.upload_host == 'dropdrive' || inputs.upload_host == 'both')
+        if: success() && (inputs.upload_host == 'dropdrive' || inputs.upload_host == 'both' || inputs.upload_host == 'all')
         env:
           GAME_NAME: ${{ inputs.game_name }}
           DROPDRIVE_TOKEN: ${{ secrets.DROPDRIVE_TOKEN }}
@@ -666,6 +680,103 @@ jobs:
             {
               echo ""
               echo "**[Download RomFS.img from DropDrive]($ROMFS_LINK)**"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload to BuzzHeavier
+        if: success() && (inputs.upload_host == 'buzzheavier' || inputs.upload_host == 'all')
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+          BUZZHEAVIER_ACCOUNT_ID: ${{ secrets.BUZZHEAVIER_ACCOUNT_ID }}
+          BUZZHEAVIER_FOLDER_ID: ${{ secrets.BUZZHEAVIER_FOLDER_ID }} 
+        run: |
+          set -euo pipefail
+          if [ -z "${BUZZHEAVIER_ACCOUNT_ID:-}" ]; then
+            echo "::error::BUZZHEAVIER_ACCOUNT_ID secret is missing, but upload_host requires BuzzHeavier. Add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          PARENT_ID="${BUZZHEAVIER_FOLDER_ID:-}"; FS_RESPONSE="$RUNNER_TEMP/buzzheavier_fs.json"; if [ -z "$PARENT_ID" ]; then
+          if ! curl -sS --fail-with-body --connect-timeout 30 --max-time 120 -H "Authorization: Bearer $BUZZHEAVIER_ACCOUNT_ID" "https://buzzheavier.com/api/fs" -o "$FS_RESPONSE"; then
+            echo "::error::BuzzHeavier GET /api/fs failed. Response (secret omitted):"
+            cat "$FS_RESPONSE" || true; echo
+            exit 1
+          fi
+                PARENT_ID="$("$RUNNER_TEMP/nx-venv/bin/python" - "$FS_RESPONSE" <<'PYEOF'
+          import json, sys
+          try:
+              data = json.load(open(sys.argv[1]))
+          except Exception as e:
+              print(f"::error::BuzzHeavier /api/fs returned non-JSON: {e}", file=sys.stderr); sys.exit(1)
+          def show(o, p=""):
+              if isinstance(o, dict):
+                  for k, v in o.items():
+                      print(f"{p}{k}: {type(v).__name__}", file=sys.stderr)
+                      if isinstance(v, (dict, list)): show(v, p + k + ".")
+              elif isinstance(o, list):
+                  print(f"{p}[]: list[{len(o)}]", file=sys.stderr)
+                  if o: show(o[0], p + "[].")
+          print("BuzzHeavier /api/fs structure (keys only, no secret):", file=sys.stderr)
+          show(data)
+          found = []
+          def walk(o):
+              if isinstance(o, dict):
+                  ident = o.get("parentId") or o.get("id") or o.get("_id")
+                  if ident:
+                      name = str(o.get("name") or "").strip().lower()
+                      score = 3 if (o.get("isRoot") or o.get("root") is True or name in ("root", "/")) else (2 if "parentId" in o else 1)
+                      found.append((score, str(ident)))
+                  for v in o.values(): walk(v)
+              elif isinstance(o, list):
+                  for v in o: walk(v)
+          walk(data)
+          if not found:
+              print("::error::Could not find a root parentId/id in BuzzHeavier /api/fs response (structure above).", file=sys.stderr); sys.exit(1)
+          found.sort(key=lambda x: -x[0])
+          print(found[0][1])
+          PYEOF
+          )"
+          fi; echo "BuzzHeavier parentId resolved."
+                upload_buzz() {
+            local file="$1" name enc resp link attempt
+            name="$(basename "$file")"
+            enc="$("$RUNNER_TEMP/nx-venv/bin/python" -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$name")"
+            resp="$RUNNER_TEMP/buzzheavier_upload_$name.txt"
+            for attempt in 1 2 3; do
+              echo "Uploading $name ($(stat -f%z "$file") bytes) to BuzzHeavier (attempt $attempt/3)..." >&2
+              if curl -sS --fail-with-body --connect-timeout 30 --max-time 7200 -H "Authorization: Bearer $BUZZHEAVIER_ACCOUNT_ID" -T "$file" "https://w.buzzheavier.com/$PARENT_ID/$enc" -o "$resp"; then
+                link="$("$RUNNER_TEMP/nx-venv/bin/python" -c 'import json,sys; d=json.load(open(sys.argv[1])); i=(d.get("data") or {}).get("id") or ""; print("https://buzzheavier.com/d/" + i if i else "")' "$resp" 2>/dev/null || true)"
+                if [ -n "$link" ]; then
+                  case "$link" in http*) echo "$link" ;; *) echo "https://buzzheavier.com$link" ;; esac
+                  return 0
+                fi
+                echo "::error::BuzzHeavier upload response had no data.id for $name. Response (secret omitted):" >&2
+                cat "$resp" >&2; echo >&2
+              else
+                echo "BuzzHeavier upload attempt $attempt failed for $name. Response (secret omitted):" >&2
+                cat "$resp" >&2 || true; echo >&2
+              fi
+              if [ "$attempt" = "3" ]; then return 1; fi
+              sleep 15
+            done
+          }
+                LINK="$(upload_buzz "$RUNNER_TEMP/$GAME_NAME.ipa")"
+          echo "BuzzHeavier download link: $LINK"
+          echo "::notice title=BuzzHeavier download::$LINK"
+          {
+            echo "## 📥 Your IPA is ready (BuzzHeavier)"
+            echo ""
+            echo "**[Download $GAME_NAME.ipa from BuzzHeavier]($LINK)**"
+            echo ""
+            echo "Anyone with this link can download it. Do not share it publicly."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/RomFS.img" ]; then
+            ROMFS_LINK="$(upload_buzz "$RUNNER_TEMP/RomFS.img")"
+            echo "RomFS BuzzHeavier download link: $ROMFS_LINK"
+            {
+              echo ""
+              echo "**[Download RomFS.img from BuzzHeavier]($ROMFS_LINK)**"
+              echo ""
+              echo "Install the IPA, then place RomFS.img in the app's Documents folder (exact name: RomFS.img)."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
