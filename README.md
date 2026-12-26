@@ -29,13 +29,11 @@ one game.
   check so bad secrets or links fail in the first minute
 - ✂️ **Optional RomFS split** — small IPA + separate `RomFS.img`; works
   with DLC too, at your own risk
-- 🧹 **Disk cleanup for large games** during the build
 - 🚀 **Fast upload, your choice** — GoFile, DropDrive, BuzzHeavier,
   `both`, or `all`; link(s) land in your job summary, with a final
   report at the end of every run
 - 🔐 **Private by design** — links and `prod.keys` live only in Secrets
 - 📱 **iPhone 15 / A16 support** via Muhammad's `nxnative-nobc` fork
-- 🧾 **Build logs kept** as a small artifact for debugging
 
 ## How it works
 
@@ -45,13 +43,6 @@ one game.
    with NXNative.
 4. The IPA is uploaded to your chosen host and the link is printed in
    the job summary. Build logs are kept for 7 days.
-
-## Requirements
-
-- A GitHub account
-- A dump of a game you own (`.nsp` / `.nsz`), plus an update if you want one
-- Your own `prod.keys`, dumped from your own console
-- A private download link for the file(s) — Drive or direct, plain or archived
 
 ## Setup
 
