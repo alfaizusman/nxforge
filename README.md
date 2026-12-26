@@ -59,7 +59,7 @@ Add these secrets in **Settings → Secrets and variables → Actions**:
 
 | Secret | What |
 | --- | --- |
-| `BASE_URL` | Download link for your base game |
+| `BASE_URL (multipart: space-separated part links)` | Download link for your base game |
 | `PROD_KEYS` | Full contents of your `prod.keys` |
 | `UPDATE_URL` | Optional. Update download link |
 | `DLC_URL` | Optional. DLC link(s), one per line |
