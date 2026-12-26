@@ -59,9 +59,9 @@ Add these secrets in **Settings → Secrets and variables → Actions**:
 
 | Secret | What |
 | --- | --- |
-| `BASE_URL (multipart: space-separated part links)` | Download link for your base game |
+| `BASE_URL` | Base game link. Multipart: space-separated part links |
 | `PROD_KEYS` | Full contents of your `prod.keys` |
-| `UPDATE_URL` | Optional. Update download link |
+| `UPDATE_URL` | Optional. Update link. Multipart same as base |
 | `DLC_URL` | Optional. DLC link(s), one per line |
 | `GOFILE_TOKEN` | Optional. Without it, guest upload |
 | `DROPDRIVE_TOKEN` | Optional. Without it, anonymous upload |
