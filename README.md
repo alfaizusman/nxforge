@@ -104,6 +104,9 @@ Documents folder (exact name: `RomFS.img`).
 | PAYDAY 2 | ✅ working (update 1.1.0). Fixed by increasing the memory region from 16 GB to 20 GB in the IPA (no env.txt needed) |
 | God Eater 3 | ✅ working, 32-60 FPS on iPhone 13 base (update 2.5.1) |
 | Borderlands GOTY | ✅ working, 60 FPS on iPhone 17 |
+| Sonic Frontiers | ✅ 30 FPS on iPhone 13 Pro Max, custom buttons |
+| FATAL FRAME: Mask of the Lunar Eclipse | ✅ 30 FPS locked on iPhone 17 base |
+| Outer Wilds | ✅ 60 FPS smooth |
 
 The fork also adds A16 support tested with **Metroid Dread**,
 **Breath of the Wild** (needs the Increased Memory Limit capability when
