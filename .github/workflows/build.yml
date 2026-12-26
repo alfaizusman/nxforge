@@ -468,17 +468,77 @@ jobs:
               with z.open(romfs) as src, open(romfs_out, 'wb') as dst:
                   shutil.copyfileobj(src, dst, 1024 * 1024)
               tmp = ipa + '.split'
+              # CPython normally switches to ZIP64 near 2 GiB, even when
+              # a standard 32-bit ZIP can represent the rebuilt IPA.
+              # Prefer standard ZIP for small split apps (with ample headroom
+              # for compression and headers); genuinely large apps retain
+              # the library's default ZIP64 behavior.
+              remaining = [i for i in z.infolist() if i.filename != romfs]
+              if (len(remaining) < 65535 and
+                      sum(i.file_size + 2 * len(i.filename.encode('utf-8')) + 256
+                          for i in remaining) < 3_900_000_000):
+                  zipfile.ZIP64_LIMIT = 0xFFFFFFFE
               with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as out:
                   for item in z.infolist():
                       if item.filename == romfs:
                           continue
-                      out.writestr(item, z.read(item.filename))
+                      # Build a fresh entry: the source IPA can contain ZIP64
+                      # offsets referring to the old, much larger archive.
+                      # Never carry its extra fields into the split ZIP.
+                      clean = zipfile.ZipInfo(item.filename, item.date_time)
+                      clean.compress_type = item.compress_type
+                      clean.create_system = item.create_system
+                      clean.external_attr = item.external_attr
+                      clean.internal_attr = item.internal_attr
+                      clean.comment = item.comment
+                      clean.file_size = item.file_size
+                      # Stream large shader images rather than loading them into RAM.
+                      # zipfile generates needed ZIP64 headers for the new archive.
+                      with z.open(item) as src, out.open(clean, 'w') as dst:
+                          shutil.copyfileobj(src, dst, 1024 * 1024)
+          # Validate the rebuilt archive before replacing the original IPA.
+          with zipfile.ZipFile(tmp) as out:
+              bad = out.testzip()
+              if bad:
+                  raise SystemExit(f'Split IPA integrity failure: {bad}')
           os.replace(tmp, ipa)
           print(f"Split {romfs} -> RomFS.img ({os.path.getsize(romfs_out)} bytes)")
           print(f"IPA is now {os.path.getsize(ipa)} bytes")
           PY
           test -s "$RUNNER_TEMP/RomFS.img"
           ls -lh "$RUNNER_TEMP/$GAME_NAME.ipa" "$RUNNER_TEMP/RomFS.img"
+      - name: Verify IPA packaging before upload
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+          SPLIT_ROMFS: ${{ inputs.split_romfs }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/nx-venv/bin/python" - "$RUNNER_TEMP/$GAME_NAME.ipa" <<'PY'
+          import os, plistlib, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as ipa:
+              names = ipa.namelist()
+              plists = [n for n in names if n.startswith('Payload/') and n.endswith('.app/Info.plist') and n.count('/') == 2]
+              if len(plists) != 1:
+                  raise SystemExit('IPA must contain exactly one Payload/*.app/Info.plist')
+              app = plists[0].rsplit('/', 1)[0]
+              info = plistlib.loads(ipa.read(plists[0]))
+              exe = info.get('CFBundleExecutable')
+              if not exe or app + '/' + exe not in names:
+                  raise SystemExit('IPA missing app executable')
+              romfs = app + '/romfs.img'
+              split = os.environ['SPLIT_ROMFS'].lower() == 'true'
+              if split and any(n.lower().endswith('.app/romfs.img') for n in names):
+                  raise SystemExit('Split IPA still contains RomFS')
+              if not split and not any(n.lower() == romfs.lower() for n in names):
+                  raise SystemExit('IPA missing embedded RomFS')
+              # The split step already CRC-tested the rebuilt archive.
+              if not split:
+                  bad = ipa.testzip()
+                  if bad:
+                      raise SystemExit(f'IPA integrity failure: {bad}')
+          print('IPA structure and all entry CRCs verified.')
+          PY
+
       - name: Upload IPA to GoFile
         if: success() && (inputs.upload_host == 'gofile' || inputs.upload_host == 'both' || inputs.upload_host == 'all')
         env:

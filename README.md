@@ -26,6 +26,8 @@ one game.
 - 📦 **Archive extraction built in** — `.zip`, `.7z`, `.rar` (even nested);
   plain `.nsp` / `.nsz` work too
 - 🗜️ **NSZ decompression** handled for you
+- 🛠️ **Optional compatibility fixes** — PAK v10 and memory-pool checkboxes,
+  with IPA packaging validation enabled in both iOS workflows
 - 🎨 Optional launcher themes: background art, game logo, coloured controls
 - ⚡ **Fast parallel downloads** with automatic fallback, plus an early
   check so bad secrets or links fail in the first minute
@@ -83,6 +85,32 @@ Update and DLC are included automatically if their secrets are set.
 When it finishes, download the IPA from the link in the job summary and
 sideload it yourself. If you split RomFS, put `RomFS.img` in the app's
 Documents folder (exact name: `RomFS.img`).
+
+## 🛠️ Optional compatibility fixes
+
+**Actions → [NXForge Optional Fixes](https://github.com/alfaizusman/nxforge/actions/workflows/optional-fixes.yml) → Run workflow**
+
+Use the normal **NXForge** workflow first. If you run into one of the
+specific problems below, use **NXForge Optional Fixes** with the same
+game secrets and build options. It's a full build, not an IPA patch;
+no previous IPA download link is required.
+
+| Fix | Default | When to use it |
+| --- | --- | --- |
+| **PAK v10 fix** (`pak_v10_fix`) | Off | Shader extraction fails with an unsupported Unreal Engine PAK version 10. Uses the compatible PAK reader before shader compilation. |
+| **Memory-pool fix** (`memory_pool_fix`) | Off | The game crashes with `SIGABRT` in `mtl_alias_drop_pool` during memory-pressure cleanup. Prevents stale texture-cache references from being freed twice. |
+| **IPA packaging fix** | Always on (both iOS workflows) | Rebuilds split IPAs with clean ZIP headers and verifies archive integrity before upload, including standard (non-split) IPA validation. |
+
+Enable only the fix that matches your issue; both can be enabled if
+needed. The memory-pool fix does **not** increase the device's RAM limit
+and is not a general out-of-memory fix. It may help on 4 GB devices
+where memory pressure occurs more often, but is not restricted to them.
+
+> **Testing status:** The optional source changes and IPA packaging checks
+> have been validated locally. The memory-pool patch has built successfully
+> in a separate runtime test, but actual game stability still needs
+> on-device validation. The main workflow includes the IPA packaging fix only;
+> the two experimental compatibility fixes remain exclusive to Optional Fixes.
 
 ## Tested games
 

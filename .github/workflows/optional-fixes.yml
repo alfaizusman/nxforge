@@ -18,7 +18,7 @@
 #   game_name    A short name used for folders and the artifact (e.g. mygame)
 #   base_format  "nsz" for a compressed base, "nsp" for a plain one
 
-name: NXForge Pak v10 Fix
+name: NXForge Optional Fixes
 
 on:
   workflow_dispatch:
@@ -35,6 +35,16 @@ on:
           - nsz
           - nsp
         default: "nsz"
+      pak_v10_fix:
+        description: "Only enable if main fails shader extraction with unsupported Unreal PAK version 10"
+        required: false
+        type: boolean
+        default: false
+      memory_pool_fix:
+        description: "Only enable for runtime SIGABRT in mtl_alias_drop_pool after memory pressure"
+        required: false
+        type: boolean
+        default: false
       split_romfs:
         description: "Split RomFS out of the IPA"
         required: false
@@ -78,7 +88,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: nxforge-${{ inputs.game_name }}
+  group: nxforge-optional-fixes-${{ inputs.game_name }}
   cancel-in-progress: false
 
 jobs:
@@ -171,13 +181,40 @@ jobs:
       - name: Check out NXNative No-BC
         uses: actions/checkout@v4
         with:
-          repository: mianmuhammadse/nxnative
+          repository: mianmuhammadse/nxnative-nobc
           ref: no-bc
           path: nxnative
           persist-credentials: false
 
-      - name: Patch pak reader (v10 fix)
-        run: curl -fsSL https://raw.githubusercontent.com/alfaizusman/nxforge/main/.github/workflows/uepak.py -o nxnative/dm/gfx/tools/uepak.py
+      - name: Apply PAK v10 reader fix (optional)
+        if: inputs.pak_v10_fix
+        run: |
+          set -euo pipefail
+          reader="nxnative/dm/gfx/tools/uepak.py"
+          curl -fLsS --retry 3 --connect-timeout 30 --max-time 120 \
+            https://raw.githubusercontent.com/alfaizusman/nxforge/main/.github/workflows/uepak.py -o "$reader"
+          printf '%s  %s\n' 'cc8a18fe1183c0c8cff76151195c6184fd0ff846961f2cf76ee461f18ea9dbd7' "$reader" | shasum -a 256 -c -
+          python3 -m py_compile "$reader"
+          echo "Applied verified PAK v10 reader."
+
+      - name: Apply stale memory-pool fix (optional)
+        if: inputs.memory_pool_fix
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          mtl = Path('nxnative/dm/gfx/nvn/nvn_mtl.m')
+          text = mtl.read_text()
+          old = 'os_unfair_lock_lock(&g_rmu); ovn = g_vc.n; nvn_hm_clear(&g_vc, vc_set_free); os_unfair_lock_unlock(&g_rmu);'
+          new = 'os_unfair_lock_lock(&g_rmu); ovn = g_vc.n; nvn_hm_clear(&g_vc_pool, NULL); nvn_hm_clear(&g_vc, vc_set_free); os_unfair_lock_unlock(&g_rmu);'
+          if text.count(old) == 1 and text.count(new) == 0:
+              mtl.write_text(text.replace(old, new))
+              print('Applied stale texture-view pool index cleanup.')
+          elif text.count(old) == 0 and text.count(new) == 1:
+              print('Memory-pool fix already present; no change needed.')
+          else:
+              raise SystemExit('Unexpected runtime source: cannot apply pool cleanup patch safely')
+          PY
 
       - name: Apply theme (optional)
         if: inputs.theme_color != '' || inputs.background_url != '' || inputs.logo_url != ''
@@ -510,6 +547,38 @@ jobs:
           PY
           test -s "$RUNNER_TEMP/RomFS.img"
           ls -lh "$RUNNER_TEMP/$GAME_NAME.ipa" "$RUNNER_TEMP/RomFS.img"
+      - name: Verify IPA packaging before upload
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+          SPLIT_ROMFS: ${{ inputs.split_romfs }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/nx-venv/bin/python" - "$RUNNER_TEMP/$GAME_NAME.ipa" <<'PY'
+          import os, plistlib, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as ipa:
+              names = ipa.namelist()
+              plists = [n for n in names if n.startswith('Payload/') and n.endswith('.app/Info.plist') and n.count('/') == 2]
+              if len(plists) != 1:
+                  raise SystemExit('IPA must contain exactly one Payload/*.app/Info.plist')
+              app = plists[0].rsplit('/', 1)[0]
+              info = plistlib.loads(ipa.read(plists[0]))
+              exe = info.get('CFBundleExecutable')
+              if not exe or app + '/' + exe not in names:
+                  raise SystemExit('IPA missing app executable')
+              romfs = app + '/romfs.img'
+              split = os.environ['SPLIT_ROMFS'].lower() == 'true'
+              if split and any(n.lower().endswith('.app/romfs.img') for n in names):
+                  raise SystemExit('Split IPA still contains RomFS')
+              if not split and not any(n.lower() == romfs.lower() for n in names):
+                  raise SystemExit('IPA missing embedded RomFS')
+              # The split step already CRC-tested the rebuilt archive.
+              if not split:
+                  bad = ipa.testzip()
+                  if bad:
+                      raise SystemExit(f'IPA integrity failure: {bad}')
+          print('IPA structure and all entry CRCs verified.')
+          PY
+
       - name: Upload IPA to GoFile
         if: success() && (inputs.upload_host == 'gofile' || inputs.upload_host == 'both' || inputs.upload_host == 'all')
         env:
