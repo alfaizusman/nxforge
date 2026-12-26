@@ -177,7 +177,7 @@ jobs:
           persist-credentials: false
 
       - name: Patch pak reader (v10 fix)
-        run: curl -fsSL https://raw.githubusercontent.com/alfaizusman/nxforge-private/main/.github/workflows/uepak.py -o nxnative/dm/gfx/tools/uepak.py
+        run: curl -fsSL https://raw.githubusercontent.com/alfaizusman/nxforge/main/.github/workflows/uepak.py -o nxnative/dm/gfx/tools/uepak.py
 
       - name: Apply theme (optional)
         if: inputs.theme_color != '' || inputs.background_url != '' || inputs.logo_url != ''
