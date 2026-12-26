@@ -1,5 +1,7 @@
 # NXForge
 
+![Release](https://img.shields.io/github/v/release/alfaizusman/nxforge) ![Stars](https://img.shields.io/github/stars/alfaizusman/nxforge) ![License](https://img.shields.io/badge/license-MIT-blue)
+
 > *An unofficial community GitHub Actions wrapper around
 > [nxnative-nobc](https://github.com/mianmuhammadse/nxnative-nobc) by
 > Muhammad, a fork of [seedds/nxnative](https://github.com/seedds/nxnative).
@@ -84,20 +86,89 @@ Documents folder (exact name: `RomFS.img`).
 
 ## Tested games
 
-| Game | Status |
-| --- | --- |
-| A Short Hike | ✅ Builds and runs flawlessly |
-| OMORI | ✅ Builds and runs; update applied (v1.0.2) |
-| Pokémon Legends: Arceus | ✅ 60 FPS on A16 (iPhone 15) |
-| Another Crab's Treasure | ✅ Builds and runs with split RomFS |
-| Wild West Crops | ✅ 60 FPS on iPhone 15 |
-| Mario Kart 8 Deluxe | ✅ Split RomFS + DLC, steady 60 FPS on screen (30 + frame gen), ~1 GB RAM on A16; long first shader compile, serious heat; also 60 FPS on iPhone 13 base |
-| PAYDAY 2 | ✅ working (update 1.1.0). Fixed by increasing the memory region from 16 GB to 20 GB in the IPA (no env.txt needed) |
-| God Eater 3 | ✅ working, 32-60 FPS on iPhone 13 base (update 2.5.1) |
-| Borderlands GOTY | ✅ working, 60 FPS on iPhone 17 |
-| Sonic Frontiers | ✅ 30 FPS on iPhone 13 Pro Max, custom buttons |
-| FATAL FRAME: Mask of the Lunar Eclipse | ✅ 30 FPS locked on iPhone 17 base |
-| Outer Wilds | ✅ 60 FPS smooth |
+<details><summary><b>A Short Hike</b></summary>
+
+- **Performance:** Flawless
+- **Device:** iPhone 15 base
+- **Notes:** Builds and runs, no issues
+</details>
+
+<details><summary><b>OMORI</b></summary>
+
+- **Performance:** Working
+- **Device:** iPhone 12 base
+- **Notes:** Update v1.0.2 applied
+</details>
+
+<details><summary><b>Pokémon Legends: Arceus</b></summary>
+
+- **Performance:** 60 FPS
+- **Device:** iPhone 15 (A16)
+- **Notes:** Works well
+</details>
+
+<details><summary><b>Another Crab's Treasure</b></summary>
+
+- **Performance:** Working
+- **Device:** iPhone 13 base
+- **Notes:** Split RomFS
+</details>
+
+<details><summary><b>Wild West Crops</b></summary>
+
+- **Performance:** 60 FPS
+- **Device:** iPhone 15
+- **Notes:** Works well
+</details>
+
+<details><summary><b>Mario Kart 8 Deluxe</b></summary>
+
+- **Performance:** 60 FPS (30 + frame gen)
+- **Device:** iPhone 13 base / A16
+- **Notes:** Split RomFS + DLC, ~1 GB RAM, long shader compile, serious heat
+</details>
+
+<details><summary><b>PAYDAY 2</b></summary>
+
+- **Performance:** Working
+- **Device:** iPhone 13 base
+- **Notes:** Update 1.1.0, 20 GB memory fix
+</details>
+
+<details><summary><b>God Eater 3</b></summary>
+
+- **Performance:** 32-60 FPS
+- **Device:** iPhone 13 base
+- **Notes:** Update 2.5.1
+</details>
+
+<details><summary><b>Borderlands GOTY</b></summary>
+
+- **Performance:** 60 FPS
+- **Device:** iPhone 17
+- **Notes:** Works well
+</details>
+
+<details><summary><b>Sonic Frontiers</b></summary>
+
+- **Performance:** 30 FPS
+- **Device:** iPhone 13 Pro Max
+- **Notes:** Custom buttons
+</details>
+
+<details><summary><b>FATAL FRAME: Mask of the Lunar Eclipse</b></summary>
+
+- **Performance:** 30 FPS locked
+- **Device:** iPhone 17 base
+- **Notes:** Works well
+</details>
+
+<details><summary><b>Outer Wilds</b></summary>
+
+- **Performance:** 60 FPS smooth
+- **Device:** iPhone 17 base
+- **Notes:** Works well
+</details>
 
 The fork also adds A16 support tested with **Metroid Dread**,
 **Breath of the Wild** (needs the Increased Memory Limit capability when
