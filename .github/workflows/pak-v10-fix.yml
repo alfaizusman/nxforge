@@ -1,0 +1,919 @@
+# NXForge — generic iOS IPA builder workflow.
+# Works for any game you own. You supply your own dump and keys through secrets.
+#
+# Required repo secrets:
+#   BASE_URL     Link (Google Drive or direct) to your base game file
+#   PROD_KEYS    Full contents of your prod.keys, dumped from your own console
+# Optional repo secrets:
+#   UPDATE_URL   Link to the game's update file, if you have one
+#   DLC_URL       Link(s) to DLC file(s), one per line if several
+#                 Links may be Google Drive or any direct download link,
+#                 plain .nsp/.nsz or .zip/.7z/.rar archives.
+#   GOFILE_TOKEN  Optional GoFile account token. Without it, the IPA is
+#                 uploaded to a guest GoFile account and the download link
+#                 is printed in the job summary. Anyone with that link can
+#                 download it, so keep this repository private.
+#
+# When you run the workflow, choose:
+#   game_name    A short name used for folders and the artifact (e.g. mygame)
+#   base_format  "nsz" for a compressed base, "nsp" for a plain one
+
+name: NXForge Pak v10 Fix
+
+on:
+  workflow_dispatch:
+    inputs:
+      game_name:
+        description: "Game name (letters, numbers, dashes)"
+        required: true
+        default: "mygame"
+      base_format:
+        description: "Base format (must match your file)"
+        required: true
+        type: choice
+        options:
+          - nsz
+          - nsp
+        default: "nsz"
+      split_romfs:
+        description: "Split RomFS out of the IPA"
+        required: false
+        type: boolean
+        default: false
+      upload_host:
+        description: "Upload host"
+        required: true
+        type: choice
+        options:
+          - gofile
+          - dropdrive
+          - both
+          - buzzheavier
+          - all
+        default: "gofile"
+      theme_color:
+        description: "Theme color hex (empty = off)"
+        required: false
+        default: ""
+      background_url:
+        description: "Background image URL (optional)"
+        required: false
+        default: ""
+      logo_url:
+        description: "Logo PNG URL (optional)"
+        required: false
+        default: ""
+      theme_style:
+        description: "Button style"
+        required: false
+        type: choice
+        options:
+          - pill
+          - angled
+          - plaque
+          - brush
+          - outline
+        default: "pill"
+permissions:
+  contents: read
+
+concurrency:
+  group: nxforge-${{ inputs.game_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 360
+
+    steps:
+      - name: Validate game name
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$GAME_NAME" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]*$'; then
+            echo "::error::game_name must use only letters, numbers and dashes, and start with a letter or number."
+            exit 1
+          fi
+
+      - name: Early check (secrets and links)
+        env:
+          BASE_URL: ${{ secrets.BASE_URL }}
+          UPDATE_URL: ${{ secrets.UPDATE_URL }}
+          DLC_URL: ${{ secrets.DLC_URL }}
+          PROD_KEYS: ${{ secrets.PROD_KEYS }}
+          BUZZHEAVIER_ACCOUNT_ID: ${{ secrets.BUZZHEAVIER_ACCOUNT_ID }}
+          BUZZHEAVIER_FOLDER_ID: ${{ secrets.BUZZHEAVIER_FOLDER_ID }}
+          UPLOAD_HOST: ${{ inputs.upload_host }}
+        run: |
+          set -euo pipefail
+          fail=0
+          check_link() {
+            name="$1"; value="$2"; required="$3"
+            if [ -z "$value" ]; then
+              if [ "$required" = "yes" ]; then
+                echo "::error::$name secret is missing. Set it in Settings > Secrets and variables > Actions."
+                fail=1
+              else
+                echo "$name: not set (optional, skipping)."
+              fi
+              return
+            fi
+            case "$value" in
+              http://*|https://*)
+                echo "$name: link format OK."
+                if curl -sI -L --max-time 20 -o /dev/null "$value"; then
+                  echo "$name: link reachable."
+                else
+                  echo "::warning::$name link did not answer a quick check. It may still work when downloading, continuing."
+                fi
+                ;;
+              *)
+                if printf '%s' "$value" | grep -Eq '^[-A-Za-z0-9_]{20,}$'; then
+                  echo "$name: looks like a Google Drive file ID, OK."
+                else
+                  echo "::error::$name does not look like a link or Drive ID. Check the secret value."
+                  fail=1
+                fi
+                ;;
+            esac
+          }
+          check_link "BASE_URL" "$BASE_URL" yes
+          check_link "UPDATE_URL" "$UPDATE_URL" no
+          if [ -n "$DLC_URL" ]; then
+            echo "DLC_URL: set."
+          else
+            echo "DLC_URL: not set (optional, skipping)."
+          fi
+          if [ -z "$PROD_KEYS" ]; then
+            echo "::error::PROD_KEYS secret is missing. Set it in Settings > Secrets and variables > Actions."
+            fail=1
+          else
+            echo "PROD_KEYS: set."
+          fi
+          case "$UPLOAD_HOST" in
+            buzzheavier|all)
+              if [ -z "$BUZZHEAVIER_ACCOUNT_ID" ]; then
+                echo "::error::upload_host is $UPLOAD_HOST but BUZZHEAVIER_ACCOUNT_ID secret is missing."
+                fail=1
+              else
+                echo "BuzzHeavier secrets: set."
+              fi
+              ;;
+          esac
+          if [ "$fail" -ne 0 ]; then
+            echo "Early check failed. Fix the above and run again — no build time was wasted."
+            exit 1
+          fi
+          echo "Early check passed."
+
+      - name: Check out NXNative No-BC
+        uses: actions/checkout@v4
+        with:
+          repository: mianmuhammadse/nxnative
+          ref: no-bc
+          path: nxnative
+          persist-credentials: false
+
+      - name: Patch pak reader (v10 fix)
+        run: curl -fsSL https://raw.githubusercontent.com/alfaizusman/nxforge-private/main/.github/workflows/uepak.py -o nxnative/dm/gfx/tools/uepak.py
+
+      - name: Apply theme (optional)
+        if: inputs.theme_color != '' || inputs.background_url != '' || inputs.logo_url != ''
+        env:
+          THEME_COLOR: ${{ inputs.theme_color }}
+          BACKGROUND_URL: ${{ inputs.background_url }}
+          LOGO_URL: ${{ inputs.logo_url }}
+          THEME_STYLE: ${{ inputs.theme_style }}
+        run: |
+          set +e
+          git clone --depth 1 https://github.com/alfaizusman/nxforge-themes.git "$RUNNER_TEMP/nxforge-themes" || { echo "::warning::theme repo clone failed, building normal"; exit 0; }
+          BG_ARG=""
+          if [ -n "$BACKGROUND_URL" ]; then
+            if curl -sSL --max-time 60 "$BACKGROUND_URL" -o "$RUNNER_TEMP/theme-bg.jpg"; then BG_ARG="--background $RUNNER_TEMP/theme-bg.jpg"; fi
+          fi
+          if [ -n "$LOGO_URL" ]; then
+            if curl -sSL --max-time 60 "$LOGO_URL" -o "$RUNNER_TEMP/theme-logo.png"; then BG_ARG="$BG_ARG --logo $RUNNER_TEMP/theme-logo.png"; fi
+          fi
+          python3 "$RUNNER_TEMP/nxforge-themes/engine/apply_theme.py" --nxnative nxnative --color "${THEME_COLOR:-#2563EB}" --style "$THEME_STYLE" $BG_ARG || echo "::warning::theme failed, building normal"
+          exit 0
+
+      - name: Check available disk space
+        run: df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
+          brew update
+          brew install python@3.12 xcodegen zstd glslang p7zip unar aria2
+          echo "$(brew --prefix python@3.12)/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Python packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-nxforge-v1
+      - name: Install Python dependencies
+        run: |
+          python3.12 -m venv "$RUNNER_TEMP/nx-venv"
+          "$RUNNER_TEMP/nx-venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/nx-venv/bin/python" -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd gdown
+
+      - name: Free disk space (before download)
+        run: |
+          df -h
+          xcrun simctl shutdown all || true
+          sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes/* ~/Library/Developer/CoreSimulator /Library/Developer/CoreSimulator/Caches/* || true
+          SELECTED_APP="$(xcode-select -p 2>/dev/null | sed 's|/Contents/Developer||')"
+          for app in /Applications/Xcode*.app; do
+            if [ -e "$app" ] && [ "$app" != "$SELECTED_APP" ] && [ "$app" != "/Applications/Xcode_27.2.app" ]; then sudo rm -rf "$app" || true; fi
+          done
+          sudo rm -rf /usr/local/lib/android ~/Library/Android /opt/hostedtoolcache/Android /usr/share/dotnet ~/.dotnet /opt/hostedtoolcache/dotnet ~/Library/Caches/* /Library/Caches/Homebrew ~/.cache/* || true
+          df -h
+      - name: Download and prepare game files
+        env:
+          BASE_URL: ${{ secrets.BASE_URL }}
+          UPDATE_URL: ${{ secrets.UPDATE_URL }}
+          DLC_URL: ${{ secrets.DLC_URL }}
+          PROD_KEYS: ${{ secrets.PROD_KEYS }}
+          BASE_FORMAT: ${{ inputs.base_format }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/nx-venv/bin/python" - <<'PY'
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          from pathlib import Path
+          from urllib.parse import unquote, urlparse
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          downloads = temp / "game_downloads"
+          out = temp / "game_nsp"
+          keys = temp / "prod.keys"
+          downloads.mkdir(parents=True, exist_ok=True)
+          out.mkdir(parents=True, exist_ok=True)
+
+          if not os.environ.get("BASE_URL"):
+              raise SystemExit("Missing required secret: BASE_URL")
+          if not os.environ.get("PROD_KEYS"):
+              raise SystemExit("Missing required secret: PROD_KEYS")
+          keys.write_text(os.environ["PROD_KEYS"])
+          keys.chmod(0o600)
+
+          ARCHIVE_MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"Rar!\x1a\x07", b"7z\xbc\xaf'\x1c")
+          ARCHIVE_EXTS = {".zip", ".rar", ".7z"}
+          PACKAGE_EXTS = {".nsp", ".nsz"}
+
+          def is_drive_link(url):
+              host = (urlparse(url).hostname or "").lower()
+              if host in ("drive.google.com", "docs.google.com"):
+                  return True
+              return bool(re.fullmatch(r"[-A-Za-z0-9_]{20,}", url.strip()))
+
+          def download(label, url):
+              folder = downloads / label
+              folder.mkdir(parents=True, exist_ok=True)
+              target = folder / "download"
+              hint = unquote(Path(urlparse(url).path).name)
+              print(f"Downloading {label}...")
+              if is_drive_link(url):
+                  subprocess.run([str(temp / "nx-venv/bin/gdown"), url, "-O", str(target)], check=True)
+              else:
+                  # Fast path: 16 parallel connections (aria2). Many file
+                  # hosts throttle a single connection to ~400 KB/s but
+                  # allow much more in total across connections. If the
+                  # host refuses range/parallel requests, fall back to the
+                  # original single-connection curl below.
+                  aria2 = subprocess.run(
+                      ["aria2c", "--max-connection-per-server=16", "--split=16",
+                       "--min-split-size=1M", "--continue=true",
+                       "--max-tries=5", "--retry-wait=5",
+                       "--connect-timeout=30", "--timeout=60",
+                       "--lowest-speed-limit=256K",
+                       "--file-allocation=none", "--summary-interval=10",
+                       "--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+                       "-d", str(folder), "-o", "download", url],
+                  )
+                  if aria2.returncode != 0 or not target.is_file() or target.stat().st_size == 0:
+                      print(f"{label}: aria2 failed, falling back to curl...")
+                      target.unlink(missing_ok=True)
+                      Path(str(target) + ".aria2").unlink(missing_ok=True)
+                      subprocess.run(
+                          ["curl", "-L", "--fail", "--retry", "5", "--retry-delay", "5",
+                           "--connect-timeout", "30",
+                           "--speed-limit", "262144", "--speed-time", "120",
+                           "-o", str(target), url],
+                          check=True,
+                      )
+              if not target.is_file() or target.stat().st_size == 0:
+                  raise SystemExit(f"{label} download is empty.")
+              print(f"{label}: downloaded {target.stat().st_size:,} bytes")
+              return target, hint
+
+          def is_archive(path, hint=""):
+              with path.open("rb") as f:
+                  magic = f.read(8)
+              if any(magic.startswith(m) for m in ARCHIVE_MAGIC):
+                  return True
+              return Path(hint).suffix.lower() in ARCHIVE_EXTS or path.suffix.lower() in ARCHIVE_EXTS
+
+          def extract(path, label, depth=0):
+              folder = downloads / f"{label}-extracted-{depth}"
+              folder.mkdir(parents=True, exist_ok=True)
+              print(f"{label}: extracting archive...")
+              try:
+                  subprocess.run(["7z", "x", "-y", f"-o{folder}", str(path)], check=True, stdout=subprocess.DEVNULL)
+              except subprocess.CalledProcessError:
+                  subprocess.run(["unar", "-f", "-o", str(folder), str(path)], check=True)
+              path.unlink(missing_ok=True)
+              files = [p for p in folder.rglob("*") if p.is_file()]
+              if depth < 2:
+                  for nested in list(files):
+                      if is_archive(nested):
+                          files.extend(extract(nested, label, depth + 1))
+              return files
+
+          def collect_packages(label, url, fallback_ext):
+              urls = [u for u in re.split(r"\s+", url.strip()) if u]
+              if len(urls) > 1:
+                  parts = []
+                  for i, u in enumerate(urls, start=1):
+                      target, hint = download(f"{label}-part{i}", u)
+                      ext = Path(hint).suffix.lower()
+                      name = f"game.part{i}{ext if ext in ARCHIVE_EXTS else '.rar'}"
+                      renamed = downloads / label / name
+                      renamed.parent.mkdir(parents=True, exist_ok=True)
+                      target.rename(renamed)
+                      parts.append(renamed)
+                  parts.sort(key=lambda p: p.name)
+                  files = extract(parts[0], label)
+                  packages = [p for p in files if p.suffix.lower() in PACKAGE_EXTS]
+                  if not packages:
+                      raise SystemExit(f"No .nsp/.nsz package found inside the {label} archive parts.")
+                  return packages
+              target, hint = download(label, url)
+              if is_archive(target, hint):
+                  files = extract(target, label)
+                  packages = [p for p in files if p.suffix.lower() in PACKAGE_EXTS]
+                  if not packages:
+                      raise SystemExit(f"No .nsp/.nsz package found inside the {label} archive.")
+                  return packages
+              ext = Path(hint).suffix.lower()
+              if ext not in PACKAGE_EXTS:
+                  ext = fallback_ext
+              renamed = target.with_suffix(ext)
+              target.rename(renamed)
+              return [renamed]
+
+          def install(package, output_name):
+              if package.suffix.lower() == ".nsz":
+                  staging = downloads / f"decompress-{output_name}"
+                  staging.mkdir(parents=True, exist_ok=True)
+                  subprocess.run(
+                      [str(temp / "nx-venv/bin/nsz"), "-D", "--keys", str(keys),
+                       "-o", str(staging), str(package)],
+                      check=True,
+                  )
+                  produced = [p for p in staging.rglob("*.nsp") if p.is_file()]
+                  if not produced:
+                      raise SystemExit(f"Decompressing {package.name} produced no .nsp file.")
+                  source = max(produced, key=lambda p: p.stat().st_size)
+              else:
+                  source = package
+              destination = out / output_name
+              try:
+                  os.replace(source, destination)
+              except OSError:
+                  shutil.move(source, destination)
+              if package != source:
+                  package.unlink(missing_ok=True)
+                  shutil.rmtree(staging, ignore_errors=True)
+              print(f"Prepared {output_name}: {destination.stat().st_size:,} bytes")
+
+          def prepare_single(label, url, output_name, fallback_ext):
+              packages = collect_packages(label, url, fallback_ext)
+              if len(packages) > 1:
+                  packages.sort(key=lambda p: p.stat().st_size, reverse=True)
+                  print(f"{label}: {len(packages)} packages found, using the largest: {packages[0].name}")
+              install(packages[0], output_name)
+              shutil.rmtree(downloads / label, ignore_errors=True)
+              shutil.rmtree(downloads / f"{label}-extracted", ignore_errors=True)
+
+          prepare_single("base", os.environ["BASE_URL"], "base.nsp",
+                         "." + os.environ.get("BASE_FORMAT", "nsz"))
+
+          if os.environ.get("UPDATE_URL"):
+              prepare_single("update", os.environ["UPDATE_URL"], "update.nsp", ".nsp")
+          else:
+              print("No UPDATE_URL secret set; skipping update.")
+
+          dlc_urls = [u for u in re.split(r"\s+", os.environ.get("DLC_URL", "").strip()) if u]
+          if dlc_urls:
+              count = 0
+              for index, url in enumerate(dlc_urls, start=1):
+                  packages = collect_packages(f"dlc{index}", url, ".nsp")
+                  for package in packages:
+                      count += 1
+                      install(package, f"dlc{count}.nsp")
+                  shutil.rmtree(downloads / f"dlc{index}", ignore_errors=True)
+                  shutil.rmtree(downloads / f"dlc{index}-extracted", ignore_errors=True)
+          else:
+              print("No DLC_URL secret set; skipping DLC.")
+
+          prepared = sorted(p.name for p in out.glob("*.nsp"))
+          if "base.nsp" not in prepared:
+              raise SystemExit("base.nsp was not prepared.")
+          print("Prepared packages:", ", ".join(prepared))
+          PY
+
+      - name: Free disk space
+        run: |
+          rm -rf "$RUNNER_TEMP/game_downloads" "$RUNNER_TEMP/game_extract" || true
+          brew cleanup -s || true
+          df -h /
+      - name: Build unsigned IPA
+        working-directory: nxnative
+        env:
+          DM_NO_BC_ASTC: all
+          GAME_NAME: ${{ inputs.game_name }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/nx-venv/bin/python" scripts/build_ipa_from_nsp.py "$RUNNER_TEMP/game_nsp" -k "$RUNNER_TEMP/prod.keys" --allow-other-metal -o "$RUNNER_TEMP/$GAME_NAME.ipa"
+          test -s "$RUNNER_TEMP/$GAME_NAME.ipa"
+          ls -lh "$RUNNER_TEMP/$GAME_NAME.ipa"
+
+      - name: Free disk space before split
+        if: inputs.split_romfs
+        run: |
+          rm -f "$RUNNER_TEMP/game_nsp/base.nsp" "$RUNNER_TEMP/game_nsp/update.nsp" "$RUNNER_TEMP/game_nsp"/dlc*.nsp || true
+          df -h /
+      - name: Split RomFS from IPA
+        if: inputs.split_romfs
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+          DLC_URL: ${{ secrets.DLC_URL }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/nx-venv/bin/python" - "$RUNNER_TEMP/$GAME_NAME.ipa" "$RUNNER_TEMP/RomFS.img" <<'PY'
+          import os, shutil, sys, zipfile
+          ipa, romfs_out = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(ipa) as z:
+              names = z.namelist()
+              romfs = [n for n in names if n.lower().endswith('.app/romfs.img')]
+              if not romfs:
+                  raise SystemExit('No romfs.img found inside IPA; cannot split.')
+              romfs = romfs[0]
+              with z.open(romfs) as src, open(romfs_out, 'wb') as dst:
+                  shutil.copyfileobj(src, dst, 1024 * 1024)
+              tmp = ipa + '.split'
+              # CPython normally switches to ZIP64 near 2 GiB, even when
+              # a standard 32-bit ZIP can represent the rebuilt IPA.
+              # Prefer standard ZIP for small split apps (with ample headroom
+              # for compression and headers); genuinely large apps retain
+              # the library's default ZIP64 behavior.
+              remaining = [i for i in z.infolist() if i.filename != romfs]
+              if (len(remaining) < 65535 and
+                      sum(i.file_size + 2 * len(i.filename.encode('utf-8')) + 256
+                          for i in remaining) < 3_900_000_000):
+                  zipfile.ZIP64_LIMIT = 0xFFFFFFFE
+              with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as out:
+                  for item in z.infolist():
+                      if item.filename == romfs:
+                          continue
+                      # Build a fresh entry: the source IPA can contain ZIP64
+                      # offsets referring to the old, much larger archive.
+                      # Never carry its extra fields into the split ZIP.
+                      clean = zipfile.ZipInfo(item.filename, item.date_time)
+                      clean.compress_type = item.compress_type
+                      clean.create_system = item.create_system
+                      clean.external_attr = item.external_attr
+                      clean.internal_attr = item.internal_attr
+                      clean.comment = item.comment
+                      clean.file_size = item.file_size
+                      # Stream large shader images rather than loading them into RAM.
+                      # zipfile generates needed ZIP64 headers for the new archive.
+                      with z.open(item) as src, out.open(clean, 'w') as dst:
+                          shutil.copyfileobj(src, dst, 1024 * 1024)
+          # Validate the rebuilt archive before replacing the original IPA.
+          with zipfile.ZipFile(tmp) as out:
+              bad = out.testzip()
+              if bad:
+                  raise SystemExit(f'Split IPA integrity failure: {bad}')
+          os.replace(tmp, ipa)
+          print(f"Split {romfs} -> RomFS.img ({os.path.getsize(romfs_out)} bytes)")
+          print(f"IPA is now {os.path.getsize(ipa)} bytes")
+          PY
+          test -s "$RUNNER_TEMP/RomFS.img"
+          ls -lh "$RUNNER_TEMP/$GAME_NAME.ipa" "$RUNNER_TEMP/RomFS.img"
+      - name: Upload IPA to GoFile
+        if: success() && (inputs.upload_host == 'gofile' || inputs.upload_host == 'both' || inputs.upload_host == 'all')
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+          GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
+        run: |
+          set -euo pipefail
+          IPA="$RUNNER_TEMP/$GAME_NAME.ipa"
+          test -s "$IPA"
+          echo "Uploading $(basename "$IPA") ($(stat -f%z "$IPA") bytes) to GoFile..."
+
+          AUTH_ARGS=()
+          if [ -n "${GOFILE_TOKEN:-}" ]; then
+            AUTH_ARGS=(-H "Authorization: Bearer $GOFILE_TOKEN")
+            echo "Using your GoFile account token."
+          else
+            echo "No GOFILE_TOKEN secret set; uploading as a GoFile guest."
+          fi
+
+          RESPONSE="$RUNNER_TEMP/gofile-response.json"
+          for attempt in 1 2 3; do
+            if curl -sS --fail-with-body \
+                --connect-timeout 30 --max-time 7200 \
+                ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} \
+                -F "file=@$IPA" \
+                "https://upload.gofile.io/uploadfile" \
+                -o "$RESPONSE"; then
+              break
+            fi
+            echo "GoFile upload attempt $attempt failed."
+            cat "$RESPONSE" 2>/dev/null || true
+            if [ "$attempt" = "3" ]; then
+              echo "::error::GoFile upload failed after 3 attempts."
+              exit 1
+            fi
+            sleep 15
+          done
+
+          LINK="$("$RUNNER_TEMP/nx-venv/bin/python" - "$RESPONSE" "$IPA" <<'PY'
+          import json
+          import os
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as f:
+              payload = json.load(f)
+
+          if payload.get("status") != "ok":
+              raise SystemExit(f"GoFile returned an error: {payload}")
+
+          data = payload.get("data") or {}
+          link = data.get("downloadPage")
+          if not link:
+              raise SystemExit(f"GoFile response had no downloadPage: {payload}")
+
+          size = data.get("size")
+          local_size = os.path.getsize(sys.argv[2])
+          if size is not None and int(size) != local_size:
+              raise SystemExit(
+                  f"GoFile size mismatch: uploaded {size} bytes, local file is {local_size} bytes."
+              )
+
+          print(link)
+          PY
+          )"
+
+          echo "GoFile download link: $LINK"
+          echo "::notice title=GoFile download::$LINK"
+          {
+            echo "## 📥 Your IPA is ready"
+            echo ""
+            echo "**[Download $GAME_NAME.ipa from GoFile]($LINK)**"
+            echo ""
+            echo "Anyone with this link can download it. Do not share it publicly."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/RomFS.img" ]; then
+            ROMFS="$RUNNER_TEMP/RomFS.img"
+            echo "Uploading RomFS.img ($(stat -f%z "$ROMFS") bytes) to GoFile..."
+            for attempt in 1 2 3; do
+              if curl -sS --fail-with-body --connect-timeout 30 --max-time 7200 \
+                  ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} \
+                  -F "file=@$ROMFS" \
+                  "https://upload.gofile.io/uploadfile" \
+                  -o "$RESPONSE"; then
+                break
+              fi
+              echo "RomFS GoFile upload attempt $attempt failed."
+              if [ "$attempt" = "3" ]; then exit 1; fi
+              sleep 15
+            done
+          ROMFS_LINK="$("$RUNNER_TEMP/nx-venv/bin/python" -c "import json,sys; d=json.load(open(sys.argv[1])); assert d.get('status')=='ok', d; print(d['data']['downloadPage'])" "$RESPONSE")"
+          echo "RomFS GoFile download link: $ROMFS_LINK"
+          {
+            echo ""
+            echo "**[Download RomFS.img from GoFile]($ROMFS_LINK)**"
+            echo ""
+            echo "Install the IPA, then place RomFS.img in the app's Documents folder (exact name: RomFS.img)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload to DropDrive
+        if: success() && (inputs.upload_host == 'dropdrive' || inputs.upload_host == 'both' || inputs.upload_host == 'all')
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+          DROPDRIVE_TOKEN: ${{ secrets.DROPDRIVE_TOKEN }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/dropdrive_upload.py" <<'PYEOF'
+          import hashlib, json, math, os, sys, threading, time, urllib.request, urllib.error
+
+          BASE = "https://dropdrive.rip"
+          TOKEN = os.environ.get("DROPDRIVE_TOKEN", "").strip()
+
+          def req(method, url, body=None, headers=None, raw=False, timeout=7200):
+              h = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "Accept": "application/json"}
+              h.update(headers or {})
+              data = None
+              if body is not None:
+                  if raw:
+                      data = body
+                  else:
+                      data = json.dumps(body).encode()
+                      h["Content-Type"] = "application/json"
+              if TOKEN and url.startswith(BASE):
+                  h["Authorization"] = f"Bearer {TOKEN}"
+              r = urllib.request.Request(url, data=data, headers=h, method=method)
+              try:
+                  with urllib.request.urlopen(r, timeout=timeout) as resp:
+                      payload = resp.read()
+                      return resp.status, resp.headers, json.loads(payload) if payload else {}
+              except urllib.error.HTTPError as e:
+                  payload = e.read().decode(errors="replace")
+                  raise SystemExit(f"DropDrive {method} {url} failed {e.code}: {payload[:500]}")
+
+          def pow_solve():
+              _, _, d = req("GET", f"{BASE}/api/upload/pow-challenge", timeout=60)
+              if d.get("skipPow"):
+                  return {}
+              challenge, difficulty = d["challenge"], int(d["difficulty"])
+              nonce = 0
+              while True:
+                  digest = hashlib.sha256(f"{challenge}{nonce}".encode()).digest()
+                  bits = 0
+                  for b in digest:
+                      if b == 0:
+                          bits += 8
+                      else:
+                          bits += 8 - b.bit_length()
+                          break
+                  if bits >= difficulty:
+                      return {"powChallenge": challenge, "powNonce": str(nonce)}
+                  nonce += 1
+          
+          def upload(path):
+              name = os.path.basename(path)
+              size = os.path.getsize(path)
+              try:
+                  _, _, cfg = req("GET", f"{BASE}/api/config", timeout=60)
+              except SystemExit:
+                  cfg = {}
+              chunk = int(cfg.get("chunkSizeBytes") or 100000000)
+              total_chunks = max(1, math.ceil(size / chunk))
+              for session_try in (1, 2):
+                  body = {"fileName": name, "fileSize": size, "totalChunks": total_chunks}
+                  if not TOKEN:
+                      body.update(pow_solve())
+                  _, _, init = req("POST", f"{BASE}/api/upload/init", body, timeout=120)
+                  if not init.get("success"):
+                      raise SystemExit(f"DropDrive init failed: {init}")
+                  session_id = init["sessionId"]
+                  print(f"DropDrive session {session_id} backend={init.get('uploadBackend', 'node')} try={session_try}", flush=True)
+                  try:
+                      if init.get("uploadBackend") == "s3":
+                          upload_token = init["uploadToken"]
+                          stop = threading.Event()
+                          def heartbeat():
+                              while not stop.wait(30):
+                                  try:
+                                      req("POST", f"{BASE}/api/upload/s3-heartbeat",
+                                          {"sessionId": session_id, "uploadToken": upload_token}, timeout=60)
+                                  except SystemExit:
+                                      pass
+                          threading.Thread(target=heartbeat, daemon=True).start()
+                          try:
+                              parts = []
+                              if init.get("uploadMode") == "single":
+                                  with open(path, "rb") as f:
+                                      data = f.read()
+                                  _, headers, _ = put_bytes(init["uploadUrl"], data)
+                                  parts = [{"PartNumber": 1, "ETag": headers.get("ETag")}]
+                              else:
+                                  part_size = int(init["partSize"]); part_count = int(init["partCount"])
+                                  with open(path, "rb") as f:
+                                      for n in range(1, part_count + 1):
+                                          data = f.read(part_size)
+                                          _, _, signed = req("POST", f"{BASE}/api/upload/s3-part",
+                                              {"sessionId": session_id, "uploadToken": upload_token, "partNumber": n}, timeout=120)
+                                          _, headers, _ = put_bytes(signed["url"], data)
+                                          parts.append({"PartNumber": n, "ETag": headers.get("ETag")})
+                                          print(f"  part {n}/{part_count} done", flush=True)
+                              req("POST", f"{BASE}/api/upload/s3-complete",
+                                  {"sessionId": session_id, "uploadToken": upload_token, "parts": parts}, timeout=300)
+                          finally:
+                              stop.set()
+                          complete_body = {"sessionId": session_id, "uploadToken": upload_token}
+                      else:
+                          server = init["storageServerUrl"].rstrip("/")
+                          csize = int(init.get("chunkSize") or chunk)
+                          count = max(1, math.ceil(size / csize))
+                          with open(path, "rb") as f:
+                              for i in range(count):
+                                  data = f.read(csize)
+                                  url = f"{server}/files/{session_id}/{i}" + ("?last=1" if i == count - 1 else "")
+                                  req("POST", url, data, {"Content-Type": "application/octet-stream"}, raw=True)
+                                  print(f"  chunk {i+1}/{count} done", flush=True)
+                          complete_body = {"sessionId": session_id}
+                      break
+                  except SystemExit:
+                      if session_try == 2:
+                          raise
+                      print("DropDrive session failed; retrying with a new session...", flush=True)
+              _, _, done = req("POST", f"{BASE}/api/upload/complete", complete_body, timeout=300)
+              if not done.get("success"):
+                  raise SystemExit(f"DropDrive complete failed: {done}")
+              link = done.get("downloadUrl") or f"/d/{done.get('shortCode')}"
+              if link.startswith("/"):
+                  link = BASE + link
+              print(link)
+          
+          def put_bytes(url, data):
+              for attempt in (1, 2, 3):
+                  r = urllib.request.Request(url, data=data, method="PUT")
+                  try:
+                      with urllib.request.urlopen(r, timeout=7200) as resp:
+                          resp.read()
+                          return resp.status, resp.headers, {}
+                  except urllib.error.HTTPError as e:
+                      if attempt == 3 or e.code not in (408, 429) and e.code < 500:
+                          raise SystemExit(f"DropDrive part PUT failed {e.code}: {e.read().decode(errors='replace')[:300]}")
+                      time.sleep(5 * attempt)
+                  except Exception:
+                      if attempt == 3:
+                          raise
+                      time.sleep(5 * attempt)
+
+          if __name__ == "__main__":
+              upload(sys.argv[1])
+          PYEOF
+          LINK="$("$RUNNER_TEMP/nx-venv/bin/python" "$RUNNER_TEMP/dropdrive_upload.py" "$RUNNER_TEMP/$GAME_NAME.ipa" | tail -n 1)"
+          echo "DropDrive download link: $LINK"
+          {
+            echo ""
+            echo "**[Download $GAME_NAME.ipa from DropDrive]($LINK)**"
+            echo ""
+            echo "Anyone with this link can download it. Do not share it publicly."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/RomFS.img" ]; then
+            ROMFS_LINK="$("$RUNNER_TEMP/nx-venv/bin/python" "$RUNNER_TEMP/dropdrive_upload.py" "$RUNNER_TEMP/RomFS.img" | tail -n 1)"
+            echo "RomFS DropDrive download link: $ROMFS_LINK"
+            {
+              echo ""
+              echo "**[Download RomFS.img from DropDrive]($ROMFS_LINK)**"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload to BuzzHeavier
+        if: success() && (inputs.upload_host == 'buzzheavier' || inputs.upload_host == 'all')
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+          BUZZHEAVIER_ACCOUNT_ID: ${{ secrets.BUZZHEAVIER_ACCOUNT_ID }}
+          BUZZHEAVIER_FOLDER_ID: ${{ secrets.BUZZHEAVIER_FOLDER_ID }} 
+        run: |
+          set -euo pipefail
+          if [ -z "${BUZZHEAVIER_ACCOUNT_ID:-}" ]; then
+            echo "::error::BUZZHEAVIER_ACCOUNT_ID secret is missing, but upload_host requires BuzzHeavier. Add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          PARENT_ID="${BUZZHEAVIER_FOLDER_ID:-}"; FS_RESPONSE="$RUNNER_TEMP/buzzheavier_fs.json"; if [ -z "$PARENT_ID" ]; then
+          if ! curl -sS --fail-with-body --connect-timeout 30 --max-time 120 -H "Authorization: Bearer $BUZZHEAVIER_ACCOUNT_ID" "https://buzzheavier.com/api/fs" -o "$FS_RESPONSE"; then
+            echo "::error::BuzzHeavier GET /api/fs failed. Response (secret omitted):"
+            cat "$FS_RESPONSE" || true; echo
+            exit 1
+          fi
+                PARENT_ID="$("$RUNNER_TEMP/nx-venv/bin/python" - "$FS_RESPONSE" <<'PYEOF'
+          import json, sys
+          try:
+              data = json.load(open(sys.argv[1]))
+          except Exception as e:
+              print(f"::error::BuzzHeavier /api/fs returned non-JSON: {e}", file=sys.stderr); sys.exit(1)
+          def show(o, p=""):
+              if isinstance(o, dict):
+                  for k, v in o.items():
+                      print(f"{p}{k}: {type(v).__name__}", file=sys.stderr)
+                      if isinstance(v, (dict, list)): show(v, p + k + ".")
+              elif isinstance(o, list):
+                  print(f"{p}[]: list[{len(o)}]", file=sys.stderr)
+                  if o: show(o[0], p + "[].")
+          print("BuzzHeavier /api/fs structure (keys only, no secret):", file=sys.stderr)
+          show(data)
+          found = []
+          def walk(o):
+              if isinstance(o, dict):
+                  ident = o.get("parentId") or o.get("id") or o.get("_id")
+                  if ident:
+                      name = str(o.get("name") or "").strip().lower()
+                      score = 3 if (o.get("isRoot") or o.get("root") is True or name in ("root", "/")) else (2 if "parentId" in o else 1)
+                      found.append((score, str(ident)))
+                  for v in o.values(): walk(v)
+              elif isinstance(o, list):
+                  for v in o: walk(v)
+          walk(data)
+          if not found:
+              print("::error::Could not find a root parentId/id in BuzzHeavier /api/fs response (structure above).", file=sys.stderr); sys.exit(1)
+          found.sort(key=lambda x: -x[0])
+          print(found[0][1])
+          PYEOF
+          )"
+          fi; echo "BuzzHeavier parentId resolved."
+                upload_buzz() {
+            local file="$1" name enc resp link attempt
+            name="$(basename "$file")"
+            enc="$("$RUNNER_TEMP/nx-venv/bin/python" -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$name")"
+            resp="$RUNNER_TEMP/buzzheavier_upload_$name.txt"
+            for attempt in 1 2 3; do
+              echo "Uploading $name ($(stat -f%z "$file") bytes) to BuzzHeavier (attempt $attempt/3)..." >&2
+              if curl -sS --fail-with-body --connect-timeout 30 --max-time 7200 -H "Authorization: Bearer $BUZZHEAVIER_ACCOUNT_ID" -T "$file" "https://w.buzzheavier.com/$PARENT_ID/$enc" -o "$resp"; then
+                link="$("$RUNNER_TEMP/nx-venv/bin/python" -c 'import json,sys; d=json.load(open(sys.argv[1])); i=(d.get("data") or {}).get("id") or ""; print("https://buzzheavier.com/d/" + i if i else "")' "$resp" 2>/dev/null || true)"
+                if [ -n "$link" ]; then
+                  case "$link" in http*) echo "$link" ;; *) echo "https://buzzheavier.com$link" ;; esac
+                  return 0
+                fi
+                echo "::error::BuzzHeavier upload response had no data.id for $name. Response (secret omitted):" >&2
+                cat "$resp" >&2; echo >&2
+              else
+                echo "BuzzHeavier upload attempt $attempt failed for $name. Response (secret omitted):" >&2
+                cat "$resp" >&2 || true; echo >&2
+              fi
+              if [ "$attempt" = "3" ]; then return 1; fi
+              sleep 15
+            done
+          }
+                LINK="$(upload_buzz "$RUNNER_TEMP/$GAME_NAME.ipa")"
+          echo "BuzzHeavier download link: $LINK"
+          echo "::notice title=BuzzHeavier download::$LINK"
+          {
+            echo "## 📥 Your IPA is ready (BuzzHeavier)"
+            echo ""
+            echo "**[Download $GAME_NAME.ipa from BuzzHeavier]($LINK)**"
+            echo ""
+            echo "Anyone with this link can download it. Do not share it publicly."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/RomFS.img" ]; then
+            ROMFS_LINK="$(upload_buzz "$RUNNER_TEMP/RomFS.img")"
+            echo "RomFS BuzzHeavier download link: $ROMFS_LINK"
+            {
+              echo ""
+              echo "**[Download RomFS.img from BuzzHeavier]($ROMFS_LINK)**"
+              echo ""
+              echo "Install the IPA, then place RomFS.img in the app's Documents folder (exact name: RomFS.img)."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.game_name }}-build-logs
+          path: |
+            ${{ runner.temp }}/game_nsp/*_build/logs/**
+            ${{ runner.temp }}/game_nsp/*_build/profile/**
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Final report
+        if: always()
+        env:
+          GAME_NAME: ${{ inputs.game_name }}
+          BASE_FORMAT: ${{ inputs.base_format }}
+          SPLIT_ROMFS: ${{ inputs.split_romfs }}
+          UPLOAD_HOST: ${{ inputs.upload_host }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set +e
+          {
+            echo "## NXForge final report"
+            echo ""
+            echo "- Game: $GAME_NAME"
+            echo "- Base format: $BASE_FORMAT"
+            echo "- Split RomFS: $SPLIT_ROMFS"
+            echo "- Upload host: $UPLOAD_HOST"
+            echo "- Result: $JOB_STATUS"
+            if [ -s "$RUNNER_TEMP/$GAME_NAME.ipa" ]; then
+              echo "- IPA size: $(du -h "$RUNNER_TEMP/$GAME_NAME.ipa" | cut -f1)"
+            fi
+            if [ -s "$RUNNER_TEMP/RomFS.img" ]; then
+              echo "- RomFS size: $(du -h "$RUNNER_TEMP/RomFS.img" | cut -f1)"
+              echo "- Next step: install the IPA, then place RomFS.img in the app's Documents folder (exact name: RomFS.img)."
+            elif [ "$JOB_STATUS" = "success" ]; then
+              echo "- Next step: download the IPA from the upload link above and sideload it."
+            else
+              echo "- Next step: check the first red step in the log above; that is where it stopped."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: Remove temporary keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/prod.keys"
