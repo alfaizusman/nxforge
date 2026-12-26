@@ -177,7 +177,7 @@ jobs:
           persist-credentials: false
 
       - name: Apply theme (optional)
-        if: inputs.theme_color != '' || inputs.background_url != '' || inputs.logo_url != ''
+        if: inputs.theme_color != ''
         env:
           THEME_COLOR: ${{ inputs.theme_color }}
           BACKGROUND_URL: ${{ inputs.background_url }}
@@ -193,7 +193,7 @@ jobs:
           if [ -n "$LOGO_URL" ]; then
             if curl -sSL --max-time 60 "$LOGO_URL" -o "$RUNNER_TEMP/theme-logo.png"; then BG_ARG="$BG_ARG --logo $RUNNER_TEMP/theme-logo.png"; fi
           fi
-          python3 "$RUNNER_TEMP/nxforge-themes/engine/apply_theme.py" --nxnative nxnative --color "${THEME_COLOR:-#2563EB}" --style "$THEME_STYLE" $BG_ARG || echo "::warning::theme failed, building normal"
+          python3 "$RUNNER_TEMP/nxforge-themes/engine/apply_theme.py" --nxnative nxnative --color "$THEME_COLOR" --style "$THEME_STYLE" $BG_ARG || echo "::warning::theme failed, building normal"
           exit 0
 
       - name: Check available disk space
